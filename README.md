@@ -4,6 +4,8 @@
 
 仓库：[Liamcrs/AircraftWar-for-Android](https://github.com/Liamcrs/AircraftWar-for-Android)
 
+双人联机、手机/模拟器地址填写、商城连接和常见问题，请看 [联机与商城使用说明](联机与商城使用说明.md)。服务端协议与实现说明见 [battle-server/README.md](battle-server/README.md)。
+
 ## 游戏功能
 
 - 启动后进入主菜单，可选择简单、普通或困难模式；不同难度具有独立背景、敌机数量、生成与射击节奏。
