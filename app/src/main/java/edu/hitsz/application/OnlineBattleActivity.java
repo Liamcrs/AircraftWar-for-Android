@@ -29,6 +29,9 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
     private Button ready;
     private boolean readySent;
     private PropBar propBar;
+    private String roundId;
+    private boolean reviveUsed,pendingRevival,awaitingRevive,rivalPending,firstPending,secondPending;
+    private ReviveOffer reviveOffer;
     private BattleClient.State state = new BattleClient.State(0, 0, false, false);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Handler updates = new Handler(Looper.getMainLooper(), message -> {
@@ -88,6 +91,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         status.setText(R.string.battle_connecting);
         ended = false;
         client = new BattleClient(command -> main.post(command), this);
+        client.identify(ShopSettings.player(this));
         client.connect(host, port, difficulty.name());
     }
 
@@ -142,9 +146,42 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
 
     private void acceptRound(GameScene.RoundUpdate update, boolean playEvents) {
         if (ended || client == null || game == null) return;
+        if(awaitingRevive) { if(update.gameOver) return; awaitingRevive=false; }
         audio.updateRound(update.boss, update.gameOver, playEvents ? update.events : List.of());
+        if(update.gameOver && !reviveUsed && roundId!=null) {
+            reviveUsed=true; pendingRevival=true;
+            client.hold(update.score);
+            reviveOffer=new ReviveOffer(this,roundId,token -> {
+                reviveOffer=null;
+                if(ended || isFinishing() || isDestroyed()) return;
+                if(token==null) { pendingRevival=false; client.giveUp(); }
+                else { client.revive(token); status.setText("广告完成，等待服务端确认复活…"); }
+            });
+            if(resumed) reviveOffer.show();
+        }
+        if(pendingRevival) { if(propBar!=null) propBar.stateChanged(); return; }
         client.update(update.score, update.gameOver);
         if(propBar!=null) propBar.stateChanged();
+    }
+    @Override public void onRound(String round) { roundId=round; }
+    @Override public void onPending(boolean first,boolean second) {
+        firstPending=first; secondPending=second;
+        rivalPending=player==1?second:first;
+        if(!ended && game!=null) renderState();
+    }
+    @Override public void onRevived(boolean allowed) {
+        if(ended || !pendingRevival) return;
+        pendingRevival=false;
+        if(allowed) {
+            awaitingRevive=true; game.requestRevive(); audio.startRound();
+            if(resumed) game.resumeGame();
+            status.setText("复活成功，继续对战");
+        } else { client.giveUp(); status.setText("复活资格无效，本局结束等待对手"); }
+    }
+    @Override public void onReviveExpired() {
+        pendingRevival=false;
+        if(reviveOffer!=null) { reviveOffer.close(); reviveOffer=null; }
+        if(!ended) status.setText("复活选择已超时，等待对手结束");
     }
 
     @Override public void onState(BattleClient.State state) {
@@ -159,9 +196,11 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         boolean mineDead = player == 1 ? state.firstDead : state.secondDead;
         boolean rivalDead = player == 1 ? state.secondDead : state.firstDead;
         scores.setText(getString(R.string.battle_scoreboard, mine,
-                getString(mineDead ? R.string.battle_dead : R.string.battle_alive), rival,
-                getString(rivalDead ? R.string.battle_dead : R.string.battle_alive)));
-        status.setText(mineDead ? R.string.battle_wait_result : R.string.battle_playing);
+                (player==1?firstPending:secondPending)?"选择复活":getString(mineDead ? R.string.battle_dead : R.string.battle_alive), rival,
+                rivalPending?"选择复活":getString(rivalDead ? R.string.battle_dead : R.string.battle_alive)));
+        if(pendingRevival) status.setText("你已阵亡，请选择观看广告复活或放弃");
+        else if(rivalPending) status.setText("对手正在选择广告复活，对战尚未结算");
+        else status.setText(mineDead ? R.string.battle_wait_result : R.string.battle_playing);
     }
 
     @Override public void onResult(BattleClient.State state, int winner) {
@@ -189,6 +228,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
 
     private void stopRound() {
         ended = true;
+        if(reviveOffer!=null) { reviveOffer.close(); reviveOffer=null; }
         if(propBar!=null) propBar.stateChanged();
         if (game != null) game.pauseGame();
         if (audio != null) audio.setForeground(false);
@@ -221,6 +261,8 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if(shop!=null) shop.foreground(true);
+        if(reviveOffer!=null) reviveOffer.foreground(true);
         if (audio != null) audio.setForeground(!ended);
         if (game != null && !ended) game.resumeGame();
         showTerminalIfReady();
@@ -228,6 +270,8 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
 
     @Override protected void onPause() {
         resumed = false;
+        if(shop!=null) shop.foreground(false);
+        if(reviveOffer!=null) reviveOffer.foreground(false);
         if (audio != null) audio.setForeground(false);
         if (game != null) {
             game.pauseGame();
@@ -238,6 +282,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
     }
 
     @Override protected void onDestroy() {
+        if(reviveOffer!=null) reviveOffer.close();
         if(shop!=null) shop.dispose();
         if(propBar!=null) propBar.close();
         if (client != null) client.close();

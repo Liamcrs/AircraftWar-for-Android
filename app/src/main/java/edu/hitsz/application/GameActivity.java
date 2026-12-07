@@ -13,6 +13,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import edu.hitsz.shop.PropBar;
+import edu.hitsz.shop.ReviveOffer;
 import android.widget.Toast;
 import edu.hitsz.aircraftwar.R;
 import edu.hitsz.music.GameAudioManager;
@@ -27,6 +28,9 @@ public final class GameActivity extends Activity {
     public static final String EXTRA_SOUND_ENABLED = "sound_enabled";
     private GameScene game;
     private PropBar propBar;
+    private boolean reviveUsed,pendingRevival,awaitingRevive;
+    private ReviveOffer reviveOffer;
+    private String reviveRound=UUID.randomUUID().toString();
     private Difficulty difficulty;
     private boolean soundEnabled;
     private boolean resumed;
@@ -49,6 +53,10 @@ public final class GameActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         ranks = new RankRepository(this);
+        if(state!=null) {
+            reviveUsed=state.getBoolean("revive_used",false);
+            reviveRound=state.getString("revive_round",reviveRound);
+        }
         if (state != null && state.containsKey("final_score")) {
             finalScore = state.getInt("final_score");
             recordId = state.getString("record_id");
@@ -85,6 +93,10 @@ public final class GameActivity extends Activity {
     }
 
     private void acceptUpdate(GameScene.RoundUpdate update, boolean playEvents) {
+        if(awaitingRevive) {
+            if(update.gameOver) return;
+            awaitingRevive=false;
+        }
         if(propBar!=null) propBar.stateChanged();
         if (update.round != expectedRound) return;
         audio.updateRound(update.boss, update.gameOver, playEvents ? update.events : List.of());
@@ -94,12 +106,25 @@ public final class GameActivity extends Activity {
                 finishedAt = System.currentTimeMillis();
             }
             finalScore = update.score;
+            if(!reviveUsed && !restoredResult) {
+                reviveUsed=true; pendingRevival=true;
+                reviveOffer=new ReviveOffer(this,reviveRound,token -> {
+                    if(isFinishing() || isDestroyed()) return;
+                    pendingRevival=false; reviveOffer=null;
+                    if(token!=null) {
+                        finalScore=null; recordId=null; awaitingRevive=true;
+                        game.requestRevive(); audio.startRound();
+                        if(resumed) game.resumeGame();
+                    } else showResultIfReady();
+                });
+                if(resumed) reviveOffer.show();
+            }
             showResultIfReady();
         }
     }
 
     private void showResultIfReady() {
-        if (!resumed || finalScore == null || resultDialog != null || isFinishing() || isDestroyed()) return;
+        if (!resumed || pendingRevival || awaitingRevive || finalScore == null || resultDialog != null || isFinishing() || isDestroyed()) return;
         nameInput = new EditText(this);
         nameInput.setSingleLine(true);
         nameInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
@@ -163,6 +188,8 @@ public final class GameActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("revive_used",reviveUsed);
+        state.putString("revive_round",reviveRound);
         if (finalScore != null) {
             state.putInt("final_score", finalScore);
             state.putString("record_id", recordId);
@@ -176,6 +203,7 @@ public final class GameActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         resumed = true;
+        if(reviveOffer!=null) reviveOffer.foreground(true);
         if(propBar!=null) propBar.stateChanged();
         if (scoreSaved) { openRanksIfReady(); return; }
         audio.setForeground(true);
@@ -184,6 +212,7 @@ public final class GameActivity extends Activity {
     }
     @Override public void onPause() {
         resumed = false;
+        if(reviveOffer!=null) reviveOffer.foreground(false);
         audio.setForeground(false);
         game.pauseGame();
         // No new messages can arrive once the worker is joined. Keep state,
@@ -193,6 +222,7 @@ public final class GameActivity extends Activity {
         super.onPause();
     }
     @Override public void onDestroy() {
+        if(reviveOffer!=null) reviveOffer.close();
         if(propBar!=null) propBar.close();
         game.pauseGame();
         resultHandler.removeCallbacksAndMessages(null);

@@ -13,6 +13,7 @@ public final class HeroAircraft extends AbstractAircraft {
         setShootStrategy(new StraightShoot());
     }
     public void increaseHp(int amount) { if (!notValid()) hp=Math.min(hp+amount,maxHp); }
+    public void revive() { isValid=true; hp=maxHp; weaponRemaining=0; setShootStrategy(new StraightShoot()); }
     @Override public void forward() { /* Touch-controlled. */ }
     public void activateWeapon(ShootStrategy strategy) { setShootStrategy(strategy); weaponRemaining=10000; }
     @Override public void tickEffects() {

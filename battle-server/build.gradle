@@ -24,5 +24,11 @@ tasks.register('shopCheck', JavaExec) {
     mainClass = 'edu.hitsz.server.ShopChecks'
 }
 tasks.named('check') { dependsOn 'shopCheck' }
+tasks.register('adCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'edu.hitsz.server.AdChecks'
+}
+tasks.named('check') { dependsOn 'adCheck' }
 // The test source has a standalone main, executed by protocolCheck, rather than JUnit methods.
 tasks.named('test') { failOnNoDiscoveredTests = false }

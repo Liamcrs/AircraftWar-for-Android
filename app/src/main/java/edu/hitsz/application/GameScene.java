@@ -23,6 +23,8 @@ public abstract class GameScene extends BaseGame {
     private final Difficulty difficulty;
     private final Handler resultHandler;
     private final AtomicBoolean restartRequested = new AtomicBoolean();
+    private final AtomicBoolean reviveRequested=new AtomicBoolean();
+    private boolean revived;
     private volatile String gameOverHint = "请选择重新开始或返回菜单";
     private volatile boolean shopHold;
     private final ConcurrentLinkedQueue<ShopCommand> shopCommands=new ConcurrentLinkedQueue<>();
@@ -46,6 +48,7 @@ public abstract class GameScene extends BaseGame {
     }
     public final Difficulty difficulty() { return difficulty; }
     public final void requestRestart() { restartRequested.set(true); }
+    public final void requestRevive() { reviveRequested.set(true); }
     public final void setGameOverHint(String hint) { gameOverHint = hint; }
     public final void setShopHold(boolean hold) { shopHold=hold; }
     public final void usePurchasedProp(String request,String type,Consumer<Boolean> callback) {
@@ -65,8 +68,10 @@ public abstract class GameScene extends BaseGame {
     @Override protected void onTick(TouchState input, Viewport viewport) {
         ShopCommand command;
         while((command=shopCommands.poll())!=null) command.apply.run();
+        if(reviveRequested.getAndSet(false) && !revived && world.revive()) revived=true;
         if (restartRequested.getAndSet(false) && world.isGameOver()) {
             world = new GameWorld(difficulty);
+            revived=false;
             round++;
             input = TouchState.NONE;
         }

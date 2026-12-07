@@ -14,6 +14,7 @@ public final class ShopPanel extends LinearLayout {
     private final CatalogAdapter adapter;
     private final ShopApi api;
     private boolean enabled=true,busy,disposed;
+    private RewardAdDialog ad;
     private Runnable availability=() -> { };
     public ShopPanel(Activity activity) {
         super(activity);
@@ -28,7 +29,16 @@ public final class ShopPanel extends LinearLayout {
         Button refresh=new Button(activity); refresh.setText("刷新余额与背包");
         refresh.setOnClickListener(view -> { if(!busy) refresh(); });
         Button earn=new Button(activity); earn.setText("获取点券");
-        earn.setOnClickListener(view -> Toast.makeText(activity,"点券获取暂未开放，后续补充",Toast.LENGTH_SHORT).show());
+        earn.setText("看广告 +200点券");
+        earn.setOnClickListener(view -> {
+            if(!enabled || busy || disposed) return;
+            busy(true);
+            ad=new RewardAdDialog(activity,"coins","",grant -> {
+                ad=null; if(!alive()) return;
+                busy(false); refresh();
+                Toast.makeText(activity,grant==null?"未完成观看，不发放点券":"已获得200点券",Toast.LENGTH_SHORT).show();
+            }); ad.show();
+        });
         actions.addView(refresh,new LinearLayout.LayoutParams(0,-2,1));
         actions.addView(earn,new LinearLayout.LayoutParams(0,-2,1));
         addView(actions);
@@ -41,7 +51,8 @@ public final class ShopPanel extends LinearLayout {
     public boolean isBusy() { return busy; }
     public void onAvailabilityChanged(Runnable callback) { availability=callback; }
     public void setPurchasingEnabled(boolean enabled) { this.enabled=enabled; adapter.notifyDataSetChanged(); }
-    public void dispose() { disposed=true; }
+    public void dispose() { disposed=true; if(ad!=null) ad.dismiss(); }
+    public void foreground(boolean active) { if(ad!=null) ad.foreground(active); }
     private boolean alive() { return !disposed && !activity.isFinishing() && !activity.isDestroyed(); }
     private void busy(boolean value) { busy=value; adapter.notifyDataSetChanged(); availability.run(); }
     public void refresh() {

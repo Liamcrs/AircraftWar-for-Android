@@ -54,4 +54,6 @@ public final class ShopActivity extends Activity {
         root.requestApplyInsets(); load.run();
     }
     @Override protected void onDestroy() { if(panel!=null) panel.dispose(); super.onDestroy(); }
+    @Override protected void onPause() { if(panel!=null) panel.foreground(false); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if(panel!=null) panel.foreground(true); }
 }

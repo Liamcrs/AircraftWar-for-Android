@@ -25,7 +25,12 @@ public final class BattleServerChecks {
             send("JOIN\t" + difficulty);
         }
         void send(String frame) throws IOException { output.write(frame + "\n"); output.flush(); }
-        String read() throws IOException { return BattleProtocol.readLine(input); }
+        String read() throws IOException {
+            String line;
+            do { line=BattleProtocol.readLine(input); }
+            while(line!=null && (line.startsWith("ROUND\t") || line.startsWith("PENDING\t")));
+            return line;
+        }
         String until(String type) throws IOException {
             for (int i = 0; i < 30; i++) {
                 String line = read();

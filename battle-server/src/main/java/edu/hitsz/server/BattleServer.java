@@ -19,8 +19,14 @@ public final class BattleServer implements AutoCloseable {
     private final ThreadPoolExecutor readers = new ThreadPoolExecutor(0, 32, 30, TimeUnit.SECONDS,
             new SynchronousQueue<>(), runnable -> new Thread(runnable, "battle-reader"));
     private volatile boolean closed;
+    private final ShopStore rewards;
+    private final ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor();
 
     public BattleServer(String host, int port) throws IOException {
+        this(host,port,null);
+    }
+    public BattleServer(String host,int port,ShopStore rewards) throws IOException {
+        this.rewards=rewards;
         listener = new ServerSocket();
         listener.setReuseAddress(true);
         listener.bind(new InetSocketAddress(host, port));
@@ -76,6 +82,7 @@ public final class BattleServer implements AutoCloseable {
         final BlockingQueue<Frame> outgoing = new ArrayBlockingQueue<>(128);
         final AtomicBoolean closed = new AtomicBoolean();
         volatile Room room;
+        String playerId;
         Thread writer;
 
         Peer(Socket socket) throws IOException {
@@ -90,13 +97,28 @@ public final class BattleServer implements AutoCloseable {
             try {
                 String hello = BattleProtocol.readLine(input);
                 if (hello == null) return;
-                String[] fields = BattleProtocol.fields(hello, "JOIN", 2);
+                String[] fields = hello.split("\t",-1);
+                if((fields.length!=2 && fields.length!=3) || !fields[0].equals("JOIN")) throw new IOException("Invalid JOIN");
+                playerId=fields.length==3?fields[2]:"";
+                if(fields.length==3 && !playerId.matches("[a-zA-Z0-9-]{16,64}")) throw new IOException("Invalid player ID");
                 if (!BattleProtocol.validDifficulty(fields[1])) throw new IOException("Invalid difficulty");
                 socket.setSoTimeout(15000);
                 join(this, fields[1]);
                 String line;
                 while (!closed.get() && (line = BattleProtocol.readLine(input)) != null) {
                     if (line.equals("PING")) { send("PONG", false); continue; }
+                    if(line.startsWith("HOLD\t")) {
+                        if(room==null) throw new IOException("Not matched");
+                        room.hold(this,BattleProtocol.number(BattleProtocol.fields(line,"HOLD",2)[1])); continue;
+                    }
+                    if(line.equals("GIVEUP")) {
+                        if(room==null) throw new IOException("Not matched");
+                        room.giveUp(this); continue;
+                    }
+                    if(line.startsWith("REVIVE\t")) {
+                        if(room==null) throw new IOException("Not matched");
+                        room.revive(this,BattleProtocol.fields(line,"REVIVE",2)[1]); continue;
+                    }
                     if (line.equals("READY")) {
                         if (room == null) throw new IOException("Not matched");
                         room.ready(this);
@@ -152,6 +174,9 @@ public final class BattleServer implements AutoCloseable {
         final int[] scores = {0, 0};
         final boolean[] dead = {false, false};
         final boolean[] ready = {false, false};
+        final boolean[] pending={false,false},revived={false,false};
+        final String roundId=UUID.randomUUID().toString();
+        final String[] reviveToken={"",""};
         boolean finished, started;
 
         Room(Peer first, Peer second) { players = new Peer[] {first, second}; }
@@ -168,6 +193,7 @@ public final class BattleServer implements AutoCloseable {
             broadcastReady();
             if (ready[0] && ready[1]) {
                 started = true;
+                for(Peer player:players) player.send("ROUND\t"+roundId,false);
                 players[0].send("START\t1", false);
                 players[1].send("START\t2", false);
                 broadcastState();
@@ -183,24 +209,61 @@ public final class BattleServer implements AutoCloseable {
             if (finished) return;
             if (!started) throw new IOException("Players are not ready");
             int index = peer == players[0] ? 0 : 1;
-            if (score < scores[index] || (dead[index] && (score != scores[index] || !isDead)))
+            if (score < scores[index] || (dead[index] && (score != scores[index] || !isDead))
+                    || (pending[index] && (!isDead || score!=scores[index])))
                 throw new IOException("Invalid round transition");
-            if (score == scores[index] && isDead == dead[index]) return;
+            if (score == scores[index] && isDead == dead[index] && !pending[index]) return;
             scores[index] = score;
             dead[index] = isDead;
+            pending[index]=false;
             broadcastState();
-            if (dead[0] && dead[1]) {
+            settle();
+        }
+        private void settle() {
+            if (!finished && dead[0] && dead[1] && !pending[0] && !pending[1]) {
                 finished = true;
                 int winner = scores[0] == scores[1] ? 0 : scores[0] > scores[1] ? 1 : 2;
                 String result = "RESULT\t" + scores[0] + "\t" + scores[1] + "\t" + winner;
                 for (Peer player : players) player.send(result, true);
             }
         }
+        synchronized void hold(Peer peer,int score) throws IOException {
+            if(finished) return;
+            int index=peer==players[0]?0:1;
+            if(!started || revived[index] || dead[index] || score<scores[index]) throw new IOException("Invalid revive offer");
+            if(pending[index]) return;
+            scores[index]=score; pending[index]=true;
+            broadcastState();
+            deadlines.schedule(() -> expire(index),180,TimeUnit.SECONDS);
+        }
+        private synchronized void expire(int index) {
+            if(finished || !pending[index]) return;
+            pending[index]=false; dead[index]=true;
+            players[index].send("EXPIRED",false); broadcastState(); settle();
+        }
+        synchronized void giveUp(Peer peer) {
+            if(finished) return;
+            int index=peer==players[0]?0:1;
+            if(!pending[index]) return;
+            pending[index]=false; dead[index]=true; broadcastState(); settle();
+        }
+        synchronized void revive(Peer peer,String token) {
+            if(finished) return;
+            int index=peer==players[0]?0:1;
+            if(revived[index] && reviveToken[index].equals(token)) { peer.send("REVIVED",false); return; }
+            if(!pending[index] || revived[index] || rewards==null) { peer.send("REVIVE_DENIED",false); return; }
+            try {
+                if(!rewards.consumeRevive(peer.playerId,roundId,token)) { peer.send("REVIVE_DENIED",false); return; }
+            } catch(RuntimeException failure) { peer.send("REVIVE_DENIED",false); return; }
+            revived[index]=true; reviveToken[index]=token; pending[index]=false; dead[index]=false;
+            peer.send("REVIVED",false); broadcastState();
+        }
 
         private void broadcastState() {
             String state = "STATE\t" + scores[0] + "\t" + scores[1] + "\t"
                     + (dead[0] ? 1 : 0) + "\t" + (dead[1] ? 1 : 0);
             for (Peer player : players) player.send(state, false);
+            for (Peer player : players) player.send("PENDING\t"+(pending[0]?1:0)+"\t"+(pending[1]?1:0),false);
         }
 
         synchronized void left(Peer peer) {
@@ -215,6 +278,7 @@ public final class BattleServer implements AutoCloseable {
         try { listener.close(); } catch (IOException ignored) { }
         for (Peer peer : new ArrayList<>(peers)) peer.close();
         readers.shutdownNow();
+        deadlines.shutdownNow();
     }
 
     public static void main(String[] args) throws Exception {
@@ -225,7 +289,7 @@ public final class BattleServer implements AutoCloseable {
         Files.createDirectories(db.getParent());
         try (ShopStore store = new ShopStore(db);
              ShopHttpServer shop = new ShopHttpServer(host, httpPort, store);
-             BattleServer server = new BattleServer(host, port)) {
+             BattleServer server = new BattleServer(host, port,store)) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close));
             shop.start();
             server.serve();

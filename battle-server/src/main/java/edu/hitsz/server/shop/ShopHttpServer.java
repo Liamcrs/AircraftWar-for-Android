@@ -14,6 +14,7 @@ public final class ShopHttpServer implements AutoCloseable {
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private final ShopStore store;
     private final Gson json=new Gson();
+    private final AdCatalog ads=new AdCatalog();
     public ShopHttpServer(String host,int port,ShopStore store) throws IOException {
         this.store=store;
         server=HttpServer.create(new InetSocketAddress(host,port),32);
@@ -26,24 +27,61 @@ public final class ShopHttpServer implements AutoCloseable {
         try {
             String path=exchange.getRequestURI().getPath(),method=exchange.getRequestMethod();
             Object response;
+            if(path.startsWith("/api/shop/video/") && (method.equals("GET") || method.equals("HEAD"))) {
+                video(exchange,path.substring("/api/shop/video/".length())); return;
+            }
             if(path.equals("/api/shop/items") && method.equals("GET")) response=Map.of("items",ShopStore.ITEMS,"initialCoins",ShopStore.INITIAL_COINS);
             else if(path.equals("/api/shop/account") && method.equals("GET")) {
                 String query=exchange.getRequestURI().getRawQuery();
                 if(query==null || !query.startsWith("player=")) throw new ShopStore.Failure(400,"缺少玩家编号");
                 response=store.getAccount(URLDecoder.decode(query.substring(7),StandardCharsets.UTF_8));
-            } else if(method.equals("POST") && (path.equals("/api/shop/purchase") || path.equals("/api/shop/use"))) {
+            } else if(method.equals("POST") && (path.equals("/api/shop/purchase") || path.equals("/api/shop/use") || path.equals("/api/shop/ad/start") || path.equals("/api/shop/ad/complete"))) {
                 byte[] bytes=exchange.getRequestBody().readNBytes(4097);
                 if(bytes.length>4096) throw new ShopStore.Failure(413,"请求过长");
                 JsonObject body=JsonParser.parseString(new String(bytes,StandardCharsets.UTF_8)).getAsJsonObject();
-                String player=string(body,"player"),request=string(body,"requestId"),item=string(body,"item");
-                response=path.endsWith("purchase") ? store.purchase(player,request,item)
-                        : store.use(player,request,item,string(body,"action"));
+                String player=string(body,"player");
+                if(path.endsWith("ad/start")) {
+                    AdCatalog.Video video=ads.random();
+                    response=store.startAd(player,string(body,"requestId"),string(body,"kind"),string(body,"round"),video.file,video.durationMs);
+                } else if(path.endsWith("ad/complete")) response=store.completeAd(player,string(body,"token"));
+                else {
+                    String request=string(body,"requestId"),item=string(body,"item");
+                    response=path.endsWith("purchase") ? store.purchase(player,request,item)
+                            : store.use(player,request,item,string(body,"action"));
+                }
             } else throw new ShopStore.Failure(404,"接口不存在");
             reply(exchange,200,response);
         } catch(ShopStore.Failure failure) { reply(exchange,failure.status,Map.of("error",failure.getMessage())); }
         catch(JsonParseException | IllegalStateException | IllegalArgumentException failure) { reply(exchange,400,Map.of("error","请求格式错误")); }
         catch(RuntimeException failure) { reply(exchange,500,Map.of("error","商城服务异常")); }
         finally { exchange.close(); }
+    }
+    private void video(HttpExchange ex,String filename) throws IOException {
+        ads.find(filename);
+        // MP4 seeking/VideoView preparation needs Content-Length and byte range support.
+        byte[] bytes;
+        try(InputStream in=AdCatalog.class.getResourceAsStream("/ads/"+filename)) {
+            if(in==null) throw new ShopStore.Failure(404,"视频不存在");
+            bytes=in.readAllBytes();
+        }
+        long start=0,end=bytes.length-1;
+        String range=ex.getRequestHeaders().getFirst("Range");
+        int code=200;
+        if(range!=null) {
+            if(!range.matches("bytes=[0-9]+-[0-9]*")) { ex.sendResponseHeaders(416,-1); return; }
+            try {
+                String[] values=range.substring(6).split("-",-1);
+                start=Long.parseLong(values[0]); if(!values[1].isEmpty()) end=Math.min(end,Long.parseLong(values[1]));
+            } catch(NumberFormatException error) { ex.sendResponseHeaders(416,-1); return; }
+            if(start>end || start>=bytes.length) { ex.sendResponseHeaders(416,-1); return; }
+            code=206; ex.getResponseHeaders().set("Content-Range","bytes "+start+"-"+end+"/"+bytes.length);
+        }
+        ex.getResponseHeaders().set("Content-Type","video/mp4");
+        ex.getResponseHeaders().set("Accept-Ranges","bytes");
+        int length=(int)(end-start+1);
+        ex.getResponseHeaders().set("Content-Length",String.valueOf(length));
+        ex.sendResponseHeaders(code,ex.getRequestMethod().equals("HEAD")?-1:length);
+        if(!ex.getRequestMethod().equals("HEAD")) ex.getResponseBody().write(bytes,(int)start,length);
     }
     private static String string(JsonObject body,String name) {
         JsonElement value=body.get(name);

@@ -24,6 +24,14 @@ public final class ShopApi {
     public void items(Callback callback) { request("GET","items",null,callback); }
     public void purchase(String item,String request,Callback callback) { mutation("purchase",item,request,null,callback); }
     public void use(String item,String request,String action,Callback callback) { mutation("use",item,request,action,callback); }
+    public void startAd(String request,String kind,String round,Callback callback) {
+        try { request("POST","ad/start",new JSONObject().put("player",player).put("requestId",request).put("kind",kind).put("round",round),callback); }
+        catch(JSONException error) { throw new IllegalArgumentException(error); }
+    }
+    public void completeAd(String token,Callback callback) {
+        try { request("POST","ad/complete",new JSONObject().put("player",player).put("token",token),callback); }
+        catch(JSONException error) { throw new IllegalArgumentException(error); }
+    }
     private void mutation(String path,String item,String request,String action,Callback callback) {
         try {
             JSONObject body=new JSONObject().put("player",player).put("requestId",request).put("item",item);

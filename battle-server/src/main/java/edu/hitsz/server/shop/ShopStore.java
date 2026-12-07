@@ -34,6 +34,7 @@ public final class ShopStore implements AutoCloseable {
             s.execute("CREATE TABLE IF NOT EXISTS accounts (player TEXT PRIMARY KEY, coins INTEGER NOT NULL CHECK(coins>=0))");
             s.execute("CREATE TABLE IF NOT EXISTS inventory (player TEXT NOT NULL REFERENCES accounts(player), item TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>=0), PRIMARY KEY(player,item))");
             s.execute("CREATE TABLE IF NOT EXISTS receipts (player TEXT NOT NULL REFERENCES accounts(player), request TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(player,request))");
+            s.execute("CREATE TABLE IF NOT EXISTS ad_tasks (token TEXT PRIMARY KEY,player TEXT NOT NULL,request TEXT NOT NULL,kind TEXT NOT NULL,round_id TEXT NOT NULL,video TEXT NOT NULL,duration INTEGER NOT NULL,started INTEGER NOT NULL,claimed INTEGER NOT NULL DEFAULT 0,consumed INTEGER NOT NULL DEFAULT 0,UNIQUE(player,request))");
         }
     }
     public static Item item(String id) {
@@ -132,4 +133,48 @@ public final class ShopStore implements AutoCloseable {
         });
     }
     @Override public synchronized void close() throws SQLException { db.close(); }
+
+    public Map<String,Object> startAd(String player,String request,String kind,String round,String video,int duration) {
+        validId(request);
+        if(!kind.equals("coins") && !kind.equals("revive")) throw new Failure(400,"未知广告用途");
+        if(kind.equals("revive")) validId(round);
+        return transaction(() -> {
+            account(player);
+            execute("INSERT OR IGNORE INTO ad_tasks(token,player,request,kind,round_id,video,duration,started) VALUES(?,?,?,?,?,?,?,?)",
+                    UUID.randomUUID().toString(),player,request,kind,round,video,duration,System.currentTimeMillis());
+            try(PreparedStatement s=db.prepareStatement("SELECT token,kind,round_id,video,duration FROM ad_tasks WHERE player=? AND request=?")) {
+                bind(s,player,request);
+                try(ResultSet rows=s.executeQuery()) {
+                    rows.next();
+                    if(!kind.equals(rows.getString(2)) || !round.equals(rows.getString(3))) throw new Failure(409,"广告任务用途不一致");
+                    return Map.of("token",rows.getString(1),"video",rows.getString(4),"durationMs",rows.getInt(5),"kind",kind,"reward",kind.equals("coins")?200:0);
+                }
+            }
+        });
+    }
+    public Map<String,Object> completeAd(String player,String token) {
+        validId(player); validId(token);
+        return transaction(() -> {
+            try(PreparedStatement s=db.prepareStatement("SELECT kind,duration,started,claimed FROM ad_tasks WHERE player=? AND token=?")) {
+                bind(s,player,token);
+                try(ResultSet rows=s.executeQuery()) {
+                    if(!rows.next()) throw new Failure(404,"广告任务不存在");
+                    if(rows.getInt(4)==0) {
+                        long elapsed=System.currentTimeMillis()-rows.getLong(3);
+                        if(elapsed<rows.getInt(2)) throw new Failure(409,"广告尚未完整播放，请稍后重试");
+                        if(elapsed>600000) throw new Failure(409,"广告任务已过期，请重新观看");
+                        if(rows.getString(1).equals("coins")) execute("UPDATE accounts SET coins=coins+200 WHERE player=?",player);
+                        execute("UPDATE ad_tasks SET claimed=1 WHERE token=?",token);
+                    }
+                    Map<String,Object> result=snapshot(player);
+                    result.put("token",token); result.put("kind",rows.getString(1)); result.put("complete",true);
+                    return result;
+                }
+            }
+        });
+    }
+    public boolean consumeRevive(String player,String round,String token) {
+        return transaction(() -> execute("UPDATE ad_tasks SET consumed=1 WHERE token=? AND player=? AND round_id=? AND kind='revive' AND claimed=1 AND consumed=0",
+                token,player,round)==1);
+    }
 }
