@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:allowBackup="false" android:label="AircraftWar-for-Android" android:usesCleartextTraffic="true"
-        android:theme="@style/AppTheme" android:supportsRtl="true">
+        android:theme="@style/AppTheme" android:supportsRtl="true"
+        android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
         <activity android:name="edu.hitsz.application.OnlineBattleActivity" android:exported="false" />
         <activity android:name="edu.hitsz.application.ShopActivity" android:exported="false" />
         <activity android:name="edu.hitsz.application.RankActivity" android:exported="false" />
