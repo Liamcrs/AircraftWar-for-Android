@@ -4,6 +4,8 @@
 
 仓库：[Liamcrs/AircraftWar-for-Android](https://github.com/Liamcrs/AircraftWar-for-Android)
 
+双人联机、手机/模拟器地址填写、商城连接和常见问题，请看 [联机与商城使用说明](联机与商城使用说明.md)。服务端协议与实现说明见 [battle-server/README.md](battle-server/README.md)。
+
 ## 游戏功能
 
 - 启动后进入主菜单，可选择简单、普通或困难模式；不同难度具有独立背景、敌机数量、生成与射击节奏。
@@ -16,6 +18,9 @@
 - 回血、炸弹、散射增强、环射增强和冻结道具。
 - 原版红色HUD、Boss生命条、结束画面和冰冻效果；游戏结束后通过弹窗选择重新开始当前难度或返回菜单。
 - 主菜单可打开排行榜；游戏结束后输入姓名保存本局成绩，按分数降序排列，第一名高亮显示。支持删除单条记录并重新排名。
+- 主菜单提供道具商城，全部5种道具可购买；每位设备玩家首次获赠200点券，单人和联机共用余额与背包。完整观看随机广告每次再得200点券，次数不限，播放界面显示倒计时。
+- 单人选择难度后先进入准备商城；联机匹配后双方购买并点击准备，再同步开局。游戏顶部点击库存按钮使用道具，沿用原有效果；购买和使用通过HTTP请求由服务端校验、持久化并去重。
+- 实验五选做扩展：单人、联机每局首次死亡提供一次广告复活机会，完整观看可满血复活、保留分数并获得2秒保护；放弃/提前退出后进入最终死亡，第二次死亡不能再次复活。联机服务端等待复活选择完成后才判断双方结算。
 - 排行榜使用 ListView、自定义 BaseAdapter 和 ViewHolder，通过 DAO 隔离界面与存储。最终使用应用私有 SQLite 数据库 `rank.db`，重启后保留记录；从文件存储版本升级时自动迁移 `rank.json`，迁移标记与导入记录在同一事务内提交。
 - 普通背景音乐循环播放，Boss 存活期间切换为 Boss 音乐；击中、拾取道具、炸弹及游戏结束具有原版音效。
 - 前后台切换、Surface重建、游戏线程启停及音频资源释放管理；后台暂停所有播放，恢复时仅继续当前局应播放的背景音乐。
@@ -78,9 +83,12 @@ Java源码位于 `app/src/main/java/edu/hitsz/`：
 | prop | 道具效果与局内计时 |
 | observer | 敌机和子弹的效果通知接口 |
 | rank | 成绩模型、排行榜 Adapter、DAO 接口、文件与 SQLite 存储实现、异步存储协调 |
+| shop | HTTP商城客户端、玩家标识、商品列表、共享背包及局内道具按钮 |
 
 图片位于 `app/src/main/res/drawable/`，原版 WAV 音频位于 `app/src/main/res/raw/`（打包时不压缩），窗口主题位于 `app/src/main/res/values/styles.xml`。
 
 界面入口为 `MainActivity`，通过显式 Intent 将难度与音频设置传给 `GameActivity`；`BaseGame` 管理 Surface 与游戏线程，`GameScene` 共享绘制与局状态管理，`EasyGame`、`NormalGame`、`HardGame` 提供三种场景。`GameWorld` 处理独立于 Android 的游戏逻辑，并由游戏线程通过主线程 Handler 交付不可变事件批次。`GameAudioManager` 在主线程管理互斥背景音乐与音效，响应游戏结束、重新开始及 Activity 生命周期。
 
 实验四按四次提交实现：排行榜页面 → 展示数据及文件持久化 → 删除记录 → SQLite 存储。`RankActivity` 和 `RankAdapter` 不直接访问文件或数据库，`RankRepository` 在单独线程中通过 `RankDao` 访问存储，再将结果交回主线程。成绩以每局唯一 ID 去重，同名玩家的多局记录独立保存；同分时按记录时间、ID 排序。
+
+实验五的对战与商城共用电脑上的独立 Java 服务端，默认端口分别为8888和8080。运行方式、手机/模拟器连接方法、商品价格、协议和验收步骤见 [battle-server/README.md](battle-server/README.md)。修改后需更新两端APK和服务端，旧版“匹配即开局”客户端不兼容新的双方准备流程。

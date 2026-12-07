@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+dependencies { implementation project(':battle-protocol') }
+
 android {
     namespace 'edu.hitsz.aircraftwar'
     compileSdk 37

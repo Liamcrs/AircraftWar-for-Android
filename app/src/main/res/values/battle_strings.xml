@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battle_title">双人联机对战</string>
+    <string name="battle_help">先启动电脑服务端，两人连接同一地址并选相同难度。匹配后可购买道具，双方准备后开局。</string>
+    <string name="battle_host_label">服务器地址（模拟器填 10.0.2.2，真机填电脑局域网 IP）</string>
+    <string name="battle_port_label">服务器端口</string>
+    <string name="battle_connect">连接并匹配</string>
+    <string name="battle_invalid_host">请填写服务器 IP 或域名，不要包含 http:// 或端口</string>
+    <string name="battle_invalid_port">端口应为 1～65535</string>
+    <string name="battle_connecting">正在连接服务器…</string>
+    <string name="battle_waiting">已连接，等待另一位相同难度的玩家…</string>
+    <string name="battle_playing">对战进行中，双方得分实时同步</string>
+    <string name="battle_wait_result">你已阵亡，等待对手结束；仍可查看对手得分</string>
+    <string name="battle_scoreboard">我方：%1$d（%2$s）　对手：%3$d（%4$s）</string>
+    <string name="battle_dead">已阵亡</string>
+    <string name="battle_alive">存活</string>
+    <string name="battle_win">你获胜了</string>
+    <string name="battle_lose">对手获胜</string>
+    <string name="battle_draw">平局</string>
+    <string name="battle_result">对战结束：%1$s\n玩家1：%2$d 分　玩家2：%3$d 分</string>
+    <string name="battle_peer_left">对手已离开，对战中断，本局不判定胜负。</string>
+    <string name="battle_connection_lost">连接失败或已断开，请检查服务器、地址、端口及网络。</string>
+    <string name="battle_exit_confirm">离开会断开连接并中止本次匹配或对战，确定离开吗？</string>
+    <string name="battle_leave">离开对战</string>
+    <string name="battle_recreated">页面已重新创建，原连接已关闭，请重新匹配。</string>
+    <string name="battle_canvas_wait">等待对手结束，得分持续同步</string>
+    <string name="battle_canvas_end">双方已阵亡，对战结束</string>
+    <string-array name="battle_difficulties">
+        <item>简单模式</item><item>普通模式</item><item>困难模式</item>
+    </string-array>
+</resources>

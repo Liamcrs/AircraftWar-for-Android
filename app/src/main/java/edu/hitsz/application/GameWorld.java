@@ -24,6 +24,7 @@ public final class GameWorld {
     private BossEnemy boss;
     private int spawnCounter, score, ticks, backgroundOffset;
     private boolean gameOver;
+    private int reviveGrace;
     private long dragGesture = -1;
     private boolean dragging;
     private float dragOffsetX, dragOffsetY;
@@ -57,6 +58,7 @@ public final class GameWorld {
 
     public void tick(TouchState input, Viewport viewport) {
         if (gameOver) return;
+        if(reviveGrace>0) reviveGrace--;
         int tier = difficultyTier();
         hero.shootCycle = difficulty.heroShootTicks(tier);
         applyTouch(input, viewport);
@@ -145,6 +147,7 @@ public final class GameWorld {
 
     private void resolveCollisions() {
         for (BaseBullet bullet : enemyBullets) {
+            if(reviveGrace>0) break;
             if (hero.notValid()) break;
             if (!bullet.notValid() && hero.crash(bullet)) {
                 hero.decreaseHp(bullet.getPower()); bullet.vanish();
@@ -164,6 +167,7 @@ public final class GameWorld {
         }
         // Contact must be checked even when the hero bullet list is empty.
         for (AbstractEnemy enemy : enemies) {
+            if(reviveGrace>0) break;
             if (hero.notValid()) break;
             if (!enemy.notValid() && enemy.crash(hero)) {
                 enemy.vanish(); hero.decreaseHp(Integer.MAX_VALUE);
@@ -172,17 +176,32 @@ public final class GameWorld {
         if (hero.notValid()) return;
         for (AbstractProp prop : props) {
             if (prop.notValid() || !hero.crash(prop)) continue;
-            if (prop instanceof BombProp) {
-                List<AbstractEnemy> alive = new ArrayList<>();
-                for (AbstractEnemy enemy : enemies) if (!enemy.notValid()) alive.add(enemy);
-                prop.effect(hero, enemyBullets, enemies);
-                for (AbstractEnemy enemy : alive) if (enemy.notValid()) awardKill(enemy);
-                events.add(GameEvent.BOMB_EXPLOSION);
-            } else {
-                prop.effect(hero, enemyBullets, enemies);
-                events.add(GameEvent.GET_SUPPLY);
-            }
+            applyProp(prop);
             prop.vanish();
         }
+    }
+    private void applyProp(AbstractProp prop) {
+        if(prop instanceof BombProp) {
+            List<AbstractEnemy> alive=new ArrayList<>();
+            for(AbstractEnemy enemy:enemies) if(!enemy.notValid()) alive.add(enemy);
+            prop.effect(hero,enemyBullets,enemies);
+            for(AbstractEnemy enemy:alive) if(enemy.notValid()) awardKill(enemy);
+            events.add(GameEvent.BOMB_EXPLOSION);
+        } else { prop.effect(hero,enemyBullets,enemies); events.add(GameEvent.GET_SUPPLY); }
+    }
+    public boolean usePurchasedProp(String type) {
+        if(gameOver || hero.notValid()) return false;
+        AbstractProp prop=PropFactory.createProp(type,hero.getLocationX(),hero.getLocationY());
+        if(prop==null) return false;
+        applyProp(prop);
+        return true;
+    }
+    public boolean revive() {
+        if(!gameOver) return false;
+        hero.revive(); hero.setLocation(GameConfig.WINDOW_WIDTH/2,GameConfig.WINDOW_HEIGHT-hero.getHeight());
+        enemyBullets.clear();
+        for(AbstractEnemy enemy:enemies) if(enemy.crash(hero)) enemy.vanish();
+        gameOver=false; reviveGrace=2000/GameConfig.TICK_MS; dragging=false;
+        return true;
     }
 }

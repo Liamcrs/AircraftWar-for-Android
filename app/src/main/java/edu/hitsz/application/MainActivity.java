@@ -32,6 +32,16 @@ public final class MainActivity extends Activity {
         findViewById(R.id.easy_button).setOnClickListener(view -> launch(Difficulty.EASY));
         findViewById(R.id.normal_button).setOnClickListener(view -> launch(Difficulty.NORMAL));
         findViewById(R.id.hard_button).setOnClickListener(view -> launch(Difficulty.HARD));
+        findViewById(R.id.battle_button).setOnClickListener(view -> {
+            if (launching) return;
+            launching = true;
+            startActivity(new Intent(this, OnlineBattleActivity.class));
+        });
+        findViewById(R.id.shop_button).setOnClickListener(view -> {
+            if (launching) return;
+            launching = true;
+            startActivity(new Intent(this, ShopActivity.class));
+        });
         findViewById(R.id.rank_button).setOnClickListener(view -> {
             if (launching) return;
             launching = true;
@@ -42,7 +52,8 @@ public final class MainActivity extends Activity {
     private void launch(Difficulty difficulty) {
         if (launching) return;
         launching = true;
-        startActivity(new Intent(this, GameActivity.class)
+        startActivity(new Intent(this, ShopActivity.class)
+                .putExtra(ShopActivity.EXTRA_SOLO, true)
                 .putExtra(GameActivity.EXTRA_DIFFICULTY, difficulty.name())
                 .putExtra(GameActivity.EXTRA_SOUND_ENABLED, soundSwitch.isChecked()));
     }
