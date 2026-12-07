@@ -15,6 +15,9 @@
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/battle_port_label" android:labelFor="@id/battle_port" />
             <EditText android:id="@+id/battle_port" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:inputType="number" android:singleLine="true" android:text="8888" android:maxLength="5" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="商城HTTP端口（同一服务器，默认8080）" android:labelFor="@id/battle_shop_port" />
+            <EditText android:id="@+id/battle_shop_port" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:inputType="number" android:singleLine="true" android:text="8080" android:maxLength="5" />
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/choose_mode" android:labelFor="@id/battle_difficulty" />
             <Spinner android:id="@+id/battle_difficulty" android:layout_width="match_parent" android:layout_height="48dp" android:entries="@array/battle_difficulties" />
             <Button android:id="@+id/battle_connect" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/battle_connect" />
@@ -22,6 +25,7 @@
     </ScrollView>
     <TextView android:id="@+id/battle_scores" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:padding="12dp" android:textColor="#FFE082" android:textSize="18sp" android:visibility="gone" android:accessibilityLiveRegion="polite" />
+    <LinearLayout android:id="@+id/battle_preparation" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:visibility="gone" />
     <FrameLayout android:id="@+id/battle_game" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:visibility="gone" />
     <Button android:id="@+id/battle_exit" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/return_menu" />
 </LinearLayout>

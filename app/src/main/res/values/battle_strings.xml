@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="battle_title">双人联机对战</string>
-    <string name="battle_help">先启动电脑上的对战服务端，再由两名玩家连接同一地址并选择相同难度。双方阵亡后结算。</string>
+    <string name="battle_help">先启动电脑服务端，两人连接同一地址并选相同难度。匹配后可购买道具，双方准备后开局。</string>
     <string name="battle_host_label">服务器地址（模拟器填 10.0.2.2，真机填电脑局域网 IP）</string>
     <string name="battle_port_label">服务器端口</string>
     <string name="battle_connect">连接并匹配</string>

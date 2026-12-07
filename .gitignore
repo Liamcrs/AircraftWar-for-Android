@@ -2,6 +2,8 @@
 .gradle-user-home/
 .idea/
 .local/
+data/
+battle-server/data/
 local.properties
 **/build/
 *.iml

@@ -172,17 +172,24 @@ public final class GameWorld {
         if (hero.notValid()) return;
         for (AbstractProp prop : props) {
             if (prop.notValid() || !hero.crash(prop)) continue;
-            if (prop instanceof BombProp) {
-                List<AbstractEnemy> alive = new ArrayList<>();
-                for (AbstractEnemy enemy : enemies) if (!enemy.notValid()) alive.add(enemy);
-                prop.effect(hero, enemyBullets, enemies);
-                for (AbstractEnemy enemy : alive) if (enemy.notValid()) awardKill(enemy);
-                events.add(GameEvent.BOMB_EXPLOSION);
-            } else {
-                prop.effect(hero, enemyBullets, enemies);
-                events.add(GameEvent.GET_SUPPLY);
-            }
+            applyProp(prop);
             prop.vanish();
         }
+    }
+    private void applyProp(AbstractProp prop) {
+        if(prop instanceof BombProp) {
+            List<AbstractEnemy> alive=new ArrayList<>();
+            for(AbstractEnemy enemy:enemies) if(!enemy.notValid()) alive.add(enemy);
+            prop.effect(hero,enemyBullets,enemies);
+            for(AbstractEnemy enemy:alive) if(enemy.notValid()) awardKill(enemy);
+            events.add(GameEvent.BOMB_EXPLOSION);
+        } else { prop.effect(hero,enemyBullets,enemies); events.add(GameEvent.GET_SUPPLY); }
+    }
+    public boolean usePurchasedProp(String type) {
+        if(gameOver || hero.notValid()) return false;
+        AbstractProp prop=PropFactory.createProp(type,hero.getLocationX(),hero.getLocationY());
+        if(prop==null) return false;
+        applyProp(prop);
+        return true;
     }
 }

@@ -1,6 +1,9 @@
 package edu.hitsz.server;
 
 import edu.hitsz.network.BattleProtocol;
+import edu.hitsz.server.shop.ShopStore;
+import edu.hitsz.server.shop.ShopHttpServer;
+import java.nio.file.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -94,6 +97,11 @@ public final class BattleServer implements AutoCloseable {
                 String line;
                 while (!closed.get() && (line = BattleProtocol.readLine(input)) != null) {
                     if (line.equals("PING")) { send("PONG", false); continue; }
+                    if (line.equals("READY")) {
+                        if (room == null) throw new IOException("Not matched");
+                        room.ready(this);
+                        continue;
+                    }
                     String[] update = BattleProtocol.fields(line, "UPDATE", 3);
                     Room current = room;
                     if (current == null) throw new IOException("Not matched");
@@ -143,18 +151,37 @@ public final class BattleServer implements AutoCloseable {
         final Peer[] players;
         final int[] scores = {0, 0};
         final boolean[] dead = {false, false};
-        boolean finished;
+        final boolean[] ready = {false, false};
+        boolean finished, started;
 
         Room(Peer first, Peer second) { players = new Peer[] {first, second}; }
         synchronized void start() {
             if (finished) return;
-            players[0].send("START\t1", false);
-            players[1].send("START\t2", false);
-            broadcastState();
+            players[0].send("MATCH\t1", false);
+            players[1].send("MATCH\t2", false);
+            broadcastReady();
+        }
+
+        synchronized void ready(Peer peer) {
+            if (finished || started) return;
+            ready[peer == players[0] ? 0 : 1] = true;
+            broadcastReady();
+            if (ready[0] && ready[1]) {
+                started = true;
+                players[0].send("START\t1", false);
+                players[1].send("START\t2", false);
+                broadcastState();
+            }
+        }
+
+        private void broadcastReady() {
+            String message = "READY\t" + (ready[0] ? 1 : 0) + "\t" + (ready[1] ? 1 : 0);
+            for (Peer player : players) player.send(message, false);
         }
 
         synchronized void update(Peer peer, int score, boolean isDead) throws IOException {
             if (finished) return;
+            if (!started) throw new IOException("Players are not ready");
             int index = peer == players[0] ? 0 : 1;
             if (score < scores[index] || (dead[index] && (score != scores[index] || !isDead)))
                 throw new IOException("Invalid round transition");
@@ -190,11 +217,17 @@ public final class BattleServer implements AutoCloseable {
         readers.shutdownNow();
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : BattleProtocol.DEFAULT_PORT;
         String host = args.length > 1 ? args[1] : "0.0.0.0";
-        try (BattleServer server = new BattleServer(host, port)) {
+        int httpPort = args.length > 2 ? Integer.parseInt(args[2]) : 8080;
+        Path db = Paths.get(args.length > 3 ? args[3] : "data/shop.db").toAbsolutePath();
+        Files.createDirectories(db.getParent());
+        try (ShopStore store = new ShopStore(db);
+             ShopHttpServer shop = new ShopHttpServer(host, httpPort, store);
+             BattleServer server = new BattleServer(host, port)) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close));
+            shop.start();
             server.serve();
         }
     }

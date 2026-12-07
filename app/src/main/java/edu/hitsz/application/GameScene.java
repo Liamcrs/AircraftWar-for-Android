@@ -12,6 +12,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** Shared renderer and round controller. The worker alone mutates GameWorld. */
 public abstract class GameScene extends BaseGame {
@@ -20,6 +24,14 @@ public abstract class GameScene extends BaseGame {
     private final Handler resultHandler;
     private final AtomicBoolean restartRequested = new AtomicBoolean();
     private volatile String gameOverHint = "请选择重新开始或返回菜单";
+    private volatile boolean shopHold;
+    private final ConcurrentLinkedQueue<ShopCommand> shopCommands=new ConcurrentLinkedQueue<>();
+    private final Handler shopCallbacks=new Handler(android.os.Looper.getMainLooper());
+    private static final class ShopCommand {
+        final Runnable apply,cancel;
+        ShopCommand(Runnable apply,Runnable cancel) { this.apply=apply; this.cancel=cancel; }
+    }
+    private final Set<String> appliedShopRequests=new HashSet<>();
     private GameWorld world;
     private int round;
     private volatile RoundUpdate roundState = new RoundUpdate(0, 0, false, false, List.of());
@@ -35,14 +47,30 @@ public abstract class GameScene extends BaseGame {
     public final Difficulty difficulty() { return difficulty; }
     public final void requestRestart() { restartRequested.set(true); }
     public final void setGameOverHint(String hint) { gameOverHint = hint; }
+    public final void setShopHold(boolean hold) { shopHold=hold; }
+    public final void usePurchasedProp(String request,String type,Consumer<Boolean> callback) {
+        int requestedRound=roundState.round;
+        shopCommands.add(new ShopCommand(() -> {
+            boolean used=requestedRound==round && !world.isGameOver()
+                    && (appliedShopRequests.contains(request) || world.usePurchasedProp(type));
+            if(used) appliedShopRequests.add(request);
+            shopCallbacks.post(() -> callback.accept(used));
+        },() -> shopCallbacks.post(() -> callback.accept(false))));
+    }
+    public final void cancelPendingShopUses() {
+        ShopCommand command;
+        while((command=shopCommands.poll())!=null) command.cancel.run();
+    }
 
     @Override protected void onTick(TouchState input, Viewport viewport) {
+        ShopCommand command;
+        while((command=shopCommands.poll())!=null) command.apply.run();
         if (restartRequested.getAndSet(false) && world.isGameOver()) {
             world = new GameWorld(difficulty);
             round++;
             input = TouchState.NONE;
         }
-        world.tick(input, viewport);
+        if(!shopHold) world.tick(input, viewport);
         snapshot = new Snapshot(world.hero.getLocationX(), world.hero.getLocationY(), world.hero.getHp(),
                 world.score(), world.ticks(), world.enemies().size(), world.heroBullets().size(), world.isGameOver());
         List<GameEvent> events = world.drainEvents();

@@ -11,6 +11,8 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import edu.hitsz.shop.PropBar;
 import android.widget.Toast;
 import edu.hitsz.aircraftwar.R;
 import edu.hitsz.music.GameAudioManager;
@@ -24,6 +26,7 @@ public final class GameActivity extends Activity {
     public static final String EXTRA_DIFFICULTY = "difficulty";
     public static final String EXTRA_SOUND_ENABLED = "sound_enabled";
     private GameScene game;
+    private PropBar propBar;
     private Difficulty difficulty;
     private boolean soundEnabled;
     private boolean resumed;
@@ -71,12 +74,18 @@ public final class GameActivity extends Activity {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return WindowInsets.CONSUMED;
         });
-        root.addView(game, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        propBar=new PropBar(this,game,() -> resumed && finalScore==null && !restoredResult);
+        content.addView(propBar,new LinearLayout.LayoutParams(-1,-2));
+        content.addView(game,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(content,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
         root.requestApplyInsets();
     }
 
     private void acceptUpdate(GameScene.RoundUpdate update, boolean playEvents) {
+        if(propBar!=null) propBar.stateChanged();
         if (update.round != expectedRound) return;
         audio.updateRound(update.boss, update.gameOver, playEvents ? update.events : List.of());
         if (update.gameOver) {
@@ -108,17 +117,11 @@ public final class GameActivity extends Activity {
                 .setView(inputContainer)
                 .setPositiveButton(R.string.rank_save, null)
                 .setNeutralButton(R.string.play_again, (dialog, which) -> {
-                    if (restoredResult) {
-                        startActivity(getIntent());
-                        finish();
-                        return;
-                    }
-                    finalScore = null;
-                    resultDialog = null;
-                    pendingName = nameInput.getText().toString();
-                    expectedRound++;
-                    audio.startRound();
-                    game.requestRestart();
+                    startActivity(new Intent(this,ShopActivity.class)
+                            .putExtra(ShopActivity.EXTRA_SOLO,true)
+                            .putExtra(EXTRA_DIFFICULTY,difficulty.name())
+                            .putExtra(EXTRA_SOUND_ENABLED,soundEnabled));
+                    finish();
                 })
                 .setNegativeButton(R.string.return_menu, (dialog, which) -> finish())
                 .setCancelable(false).create();
@@ -173,6 +176,7 @@ public final class GameActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         resumed = true;
+        if(propBar!=null) propBar.stateChanged();
         if (scoreSaved) { openRanksIfReady(); return; }
         audio.setForeground(true);
         if (!restoredResult) game.resumeGame();
@@ -189,6 +193,7 @@ public final class GameActivity extends Activity {
         super.onPause();
     }
     @Override public void onDestroy() {
+        if(propBar!=null) propBar.close();
         game.pauseGame();
         resultHandler.removeCallbacksAndMessages(null);
         audio.release();

@@ -30,6 +30,7 @@ public final class BattleServerChecks {
             for (int i = 0; i < 30; i++) {
                 String line = read();
                 if (line == null) throw new AssertionError("EOF waiting for " + type);
+                if(line.startsWith("MATCH\t")) send("READY");
                 if (line.equals(type) || line.startsWith(type + "\t")) return line;
             }
             throw new AssertionError("Missing " + type);
@@ -51,6 +52,7 @@ public final class BattleServerChecks {
                 try (Client easy = new Client(port, "EASY"); Client hard = new Client(port, "HARD")) {
                     check(easy.read().equals("WAIT") && hard.read().equals("WAIT"), "Difficulty queues are isolated");
                     try (Client hard2 = new Client(port, "HARD")) {
+                        hard.until("MATCH"); hard2.until("MATCH");
                         check(hard.until("START").equals("START\t1") && hard2.until("START").equals("START\t2"), "Same difficulty pairs");
                         hard2.close();
                         check(hard.until("LEFT").equals("LEFT"), "Peer exit interrupts only its room");
@@ -59,6 +61,7 @@ public final class BattleServerChecks {
                     check(easy.until("PONG").equals("PONG"), "Other waiting player stays connected");
                 }
                 try (Client first = new Client(port, "NORMAL"); Client second = new Client(port, "NORMAL")) {
+                    first.until("MATCH"); second.until("MATCH");
                     first.until("START"); second.until("START");
                     first.send("UPDATE\t100\t0");
                     second.until("STATE");
@@ -66,12 +69,14 @@ public final class BattleServerChecks {
                     check(second.until("LEFT").equals("LEFT"), "Decreasing score rejects the session");
                 }
                 try (Client first = new Client(port, "EASY"); Client second = new Client(port, "EASY")) {
+                    first.until("MATCH"); second.until("MATCH");
                     first.until("START"); second.until("START");
                     first.send("UPDATE\t10\t1");
                     first.send("UPDATE\t20\t0");
                     check(second.until("LEFT").equals("LEFT"), "A dead player cannot revive or change frozen score");
                 }
                 try (Client first = new Client(port, "HARD"); Client second = new Client(port, "HARD")) {
+                    first.until("MATCH"); second.until("MATCH");
                     first.until("START"); second.until("START");
                     first.send("X".repeat(129));
                     check(second.until("LEFT").equals("LEFT"), "Malformed frame closes its room cleanly");
@@ -93,7 +98,12 @@ public final class BattleServerChecks {
         try (Client first = new Client(port, "EASY")) {
             check(first.read().equals("WAIT"), "First player waits before game starts");
             try (Client second = new Client(port, "EASY")) {
-                check(first.read().equals("START\t1") && second.read().equals("START\t2"), "Both receive START");
+                check(first.read().equals("MATCH\t1") && second.read().equals("MATCH\t2"), "Both receive MATCH before ready");
+                check(first.read().equals("READY\t0\t0") && second.read().equals("READY\t0\t0"), "Both initially unready");
+                first.send("READY");
+                check(first.read().equals("READY\t1\t0") && second.read().equals("READY\t1\t0"), "One ready does not start round");
+                second.send("READY");
+                check(first.until("START").equals("START\t1") && second.until("START").equals("START\t2"), "Both ready receive START");
                 check(first.read().equals("STATE\t0\t0\t0\t0") && second.read().equals("STATE\t0\t0\t0\t0"), "Initial state agrees");
                 // Splitting a frame across writes still produces exactly one message.
                 first.output.write("UPDATE\t" + firstScore);

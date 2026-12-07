@@ -12,6 +12,8 @@ import java.util.function.Consumer;
 public final class BattleClient implements AutoCloseable {
     public interface Listener {
         void onWaiting();
+        default void onMatched(int player) { }
+        default void onReady(boolean first, boolean second) { }
         void onStart(int player);
         void onState(State state);
         void onResult(State state, int winner);
@@ -31,6 +33,7 @@ public final class BattleClient implements AutoCloseable {
     private volatile Listener listener;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicReference<String> latestUpdate = new AtomicReference<>();
+    private final AtomicBoolean readyRequested = new AtomicBoolean();
     private final ScheduledExecutorService sender = Executors.newSingleThreadScheduledExecutor(
             runnable -> new Thread(runnable, "Battle-send"));
     private volatile Socket socket;
@@ -49,6 +52,7 @@ public final class BattleClient implements AutoCloseable {
     public void update(int score, boolean dead) {
         if (started && !closed.get()) latestUpdate.set(BattleProtocol.update(score, dead));
     }
+    public void ready() { if (!closed.get()) readyRequested.set(true); }
 
     private void readLoop(String host, int port, String difficulty) {
         Socket connection = new Socket();
@@ -66,6 +70,7 @@ public final class BattleClient implements AutoCloseable {
                 @Override public void run() {
                     try {
                         String update = latestUpdate.getAndSet(null);
+                        if (readyRequested.getAndSet(false)) write(output, "READY");
                         if (update != null) write(output, update);
                         if (ticks++ % 20 == 0) write(output, "PING");
                     } catch (IOException failure) { fail(false); }
@@ -89,6 +94,18 @@ public final class BattleClient implements AutoCloseable {
     private void receive(String line) throws IOException {
         if (line.equals("PONG")) return;
         if (line.equals("WAIT") && !started) { emit(Listener::onWaiting); return; }
+        if (line.startsWith("MATCH\t") && !started) {
+            int player = BattleProtocol.number(BattleProtocol.fields(line,"MATCH",2)[1]);
+            if (player != 1 && player != 2) throw new IOException("Invalid player");
+            emit(listener -> listener.onMatched(player));
+            return;
+        }
+        if (line.startsWith("READY\t") && !started) {
+            String[] fields = BattleProtocol.fields(line,"READY",3);
+            boolean first = BattleProtocol.dead(fields[1]), second = BattleProtocol.dead(fields[2]);
+            emit(listener -> listener.onReady(first,second));
+            return;
+        }
         if (line.startsWith("START\t") && !started) {
             String[] fields = BattleProtocol.fields(line, "START", 2);
             int player = BattleProtocol.number(fields[1]);
