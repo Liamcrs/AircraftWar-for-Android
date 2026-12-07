@@ -1,0 +1,17 @@
+plugins { id 'application' }
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+dependencies { implementation project(':battle-protocol') }
+application { mainClass = 'edu.hitsz.server.BattleServer' }
+
+tasks.register('protocolCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'edu.hitsz.server.BattleServerChecks'
+}
+tasks.named('check') { dependsOn 'protocolCheck' }
+// The test source has a standalone main, executed by protocolCheck, rather than JUnit methods.
+tasks.named('test') { failOnNoDiscoveredTests = false }

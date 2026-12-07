@@ -41,6 +41,7 @@ def build(test=False):
         tree.write(manifest, encoding='utf-8', xml_declaration=True)
         run([TOOLS / 'aapt2', 'compile', '--dir', ROOT / 'app/src/main/res', '-o', output / 'compiled.zip'])
         java_sources = list((ROOT / 'app/src/main/java').rglob('*.java'))
+        java_sources.extend((ROOT / 'battle-protocol/src/main/java').rglob('*.java'))
         classpath = str(PLATFORM)
     link = [TOOLS / 'aapt2', 'link', '-I', PLATFORM, '--manifest', manifest,
             '--java', output / 'generated', '--min-sdk-version', '30', '--target-sdk-version', '37',

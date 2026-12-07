@@ -19,6 +19,7 @@ public abstract class GameScene extends BaseGame {
     private final Difficulty difficulty;
     private final Handler resultHandler;
     private final AtomicBoolean restartRequested = new AtomicBoolean();
+    private volatile String gameOverHint = "请选择重新开始或返回菜单";
     private GameWorld world;
     private int round;
     private volatile RoundUpdate roundState = new RoundUpdate(0, 0, false, false, List.of());
@@ -33,6 +34,7 @@ public abstract class GameScene extends BaseGame {
     }
     public final Difficulty difficulty() { return difficulty; }
     public final void requestRestart() { restartRequested.set(true); }
+    public final void setGameOverHint(String hint) { gameOverHint = hint; }
 
     @Override protected void onTick(TouchState input, Viewport viewport) {
         if (restartRequested.getAndSet(false) && world.isGameOver()) {
@@ -46,7 +48,8 @@ public abstract class GameScene extends BaseGame {
         List<GameEvent> events = world.drainEvents();
         RoundUpdate previous = roundState;
         boolean boss = world.isBossActive(), over = world.isGameOver();
-        if (round != previous.round || boss != previous.boss || over != previous.gameOver || !events.isEmpty()) {
+        if (round != previous.round || world.score() != previous.score
+                || boss != previous.boss || over != previous.gameOver || !events.isEmpty()) {
             RoundUpdate update = new RoundUpdate(round, world.score(), boss, over, events);
             roundState = update;
             resultHandler.obtainMessage(MSG_ROUND_UPDATE, update).sendToTarget();
@@ -143,7 +146,7 @@ public abstract class GameScene extends BaseGame {
         text.setColor(Color.rgb(255, 30, 30));
         canvas.drawText("GAME OVER", 300, 430, text);
         text.setTextSize(20); text.setFakeBoldText(false); text.setColor(Color.rgb(220, 220, 220));
-        canvas.drawText("请选择重新开始或返回菜单", 300, 490, text);
+        canvas.drawText(gameOverHint, 300, 490, text);
         text.setTextSize(24); text.setFakeBoldText(true); text.setColor(Color.rgb(255, 215, 0));
         canvas.drawText("最终得分: " + world.score(), 300, 380, text);
     }
