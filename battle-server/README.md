@@ -4,12 +4,31 @@
 
 ## 启动服务端
 
+### macOS
+
+在项目根目录双击 `start-server.command`，或在终端中选择以下一条命令执行。
+
+```bash
+./start-server.command                          # 局域网对战、商城和广告
+./start-server.command 8888 127.0.0.1 8080       # 仅供本机和本机模拟器使用
+./start-server.command 9888 0.0.0.0 9080         # 修改端口，客户端也要同步修改
+./start-server.command --check                  # 运行自动检查后退出
+```
+
+脚本优先使用 `JAVA_HOME`，未设置时依次查找 `/Applications/Android Studio.app` 内置的 JBR 和系统 JDK。Gradle 构建需要 JDK 17 或以上。脚本调用 `:battle-server:installDist` 打包依赖和广告视频，再从 `battle-server/` 目录启动服务。第四个参数可指定数据库文件，默认使用 `battle-server/data/shop.db`，与 Gradle 的 `:battle-server:run` 共用数据。即使从 Finder 启动，相对路径也以 `battle-server/` 为基准。
+
+看到两行 `listening` 后，在 Mac 上打开 [商品列表](http://127.0.0.1:8080/api/shop/items) 可检查默认商城端口。真机、模拟器与 ADB 转发步骤见[联机与商城使用说明](../联机与商城使用说明.md)。按 **Ctrl+C** 停止。
+
+### Windows
+
 Windows PowerShell，在项目根目录执行（JDK 17 或以上可运行 Gradle，源码兼容 Java 11）：
 
 ```powershell
 $env:JAVA_HOME = 'E:/android-studio/jbr'
 ./gradlew.bat :battle-server:run --args="8888"
 ```
+
+### 通用配置
 
 也可在 Android Studio 的 Gradle 面板运行 `battle-server > application > run`，或直接运行 `edu.hitsz.server.BattleServer.main()`。默认监听 `0.0.0.0:8888` 和 `0.0.0.0:8080`。参数依次为：`对战端口 监听地址 商城端口 数据库路径`，例如 `8888 127.0.0.1 8080 data/shop.db` 限定本机监听。命令窗口保持运行。
 
