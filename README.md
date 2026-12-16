@@ -27,6 +27,14 @@
 
 游戏使用600×900逻辑画布和40ms逻辑步长，画面等比适配不同屏幕。
 
+## 在 macOS 启动联机和商城服务
+
+在 Finder 中双击项目根目录的 [start-server.command](start-server.command)，或在该目录的终端运行 `./start-server.command`。脚本自动查找 Android Studio 自带的 JDK，并用 Gradle 构建服务端。首次构建可能需要联网。
+
+看到 `Shop HTTP listening` 和 `Battle server listening` 两行后，保持终端开启。Android Studio 模拟器填 `10.0.2.2`，同一局域网的真机填终端显示的 Mac 网卡 IPv4。对战端口填 `8888`，商城端口填 `8080`。按 **Ctrl+C** 停止两个服务。
+
+只用本机模拟器时，可运行 `./start-server.command 8888 127.0.0.1 8080` 限制为本机访问。默认允许局域网连接，请在可信网络中使用。
+
 ## 使用 Android Studio
 
 1. 克隆仓库并打开工程根目录 `AircraftWar-for-Android`。
