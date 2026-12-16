@@ -12,6 +12,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Independent Java server: matches equal difficulties, relays scores and decides results. */
+// 先读 main→serve→Peer.run→join→Room。
+// 只管理配对、比分与状态，敌机和碰撞在客户端计算；状态校验不等于完整反作弊。
 public final class BattleServer implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Peer> peers = ConcurrentHashMap.newKeySet();
@@ -34,11 +36,13 @@ public final class BattleServer implements AutoCloseable {
 
     public int port() { return listener.getLocalPort(); }
 
+    // accept 等待新连接；每个连接交给 Peer 与工作线程，主接收循环继续接待其他玩家。
     public void serve() throws IOException {
         System.out.println("Battle server listening on " + listener.getLocalSocketAddress());
         while (!closed) {
             Socket socket;
             try { socket = listener.accept(); }
+            // ServerSocket 在电脑监听，accept 返回的是一名玩家的 Socket；它不负责计算 Android 游戏画面。
             catch (SocketException failure) { if (closed) break; throw failure; }
             Peer peer = null;
             try {
@@ -53,20 +57,24 @@ public final class BattleServer implements AutoCloseable {
         }
     }
 
+    // 按难度从 waiting 找搭档：无人则等待，有人则创建 Room；保护共享表避免同时匹配冲突。
     private void join(Peer peer, String difficulty) {
         Room matched;
         synchronized (this) {
             if (closed || peer.closed.get()) return;
             Peer other = waiting.remove(difficulty);
+            // waiting 以 EASY/NORMAL/HARD 为键，难度不同会处在不同等待项中，因此不会互相配对。
             if (other == null || other.closed.get()) {
                 waiting.put(difficulty, peer);
                 peer.send("WAIT", false);
                 return;
             }
             matched = new Room(other, peer);
+            // 已有等待者成为 players[0]，新加入者成为 players[1]；Room.start 据此发送玩家编号 1/2。
             other.room = matched;
             peer.room = matched;
         }
+        // 先释放服务器匹配锁再进入 Room 锁，避免与断线清理形成相反加锁顺序。
         matched.start();
     }
 
@@ -75,6 +83,8 @@ public final class BattleServer implements AutoCloseable {
         if (peer.room != null) peer.room.left(peer);
     }
 
+    // 一个 Peer 代表一条客户端连接；读取线程解析命令，独立写线程消费有界发送队列。
+    // Room 广播只入队，慢客户端不会让正常发送一直阻塞在房间锁内。
     private final class Peer implements Runnable, AutoCloseable {
         final Socket socket;
         final BufferedReader input;
@@ -95,6 +105,7 @@ public final class BattleServer implements AutoCloseable {
             writer = new Thread(this::writeLoop, "battle-writer");
             writer.start();
             try {
+                // 先验证 JOIN 与难度，再加入匹配；可选玩家 UUID 用于把 Socket 对局关联到 HTTP 账户。
                 String hello = BattleProtocol.readLine(input);
                 if (hello == null) return;
                 String[] fields = hello.split("\t",-1);
@@ -169,6 +180,8 @@ public final class BattleServer implements AutoCloseable {
         Frame(String message, boolean terminal) { this.message = message; this.terminal = terminal; }
     }
 
+    // 数组下标 0/1 对应协议玩家 1/2；roundId 是本局 UUID。
+    // 双方接收线程会同时访问同一房间，状态入口用 synchronized 串行修改。
     private final class Room {
         final Peer[] players;
         final int[] scores = {0, 0};
@@ -187,11 +200,13 @@ public final class BattleServer implements AutoCloseable {
             broadcastReady();
         }
 
+        // 两人都 ready 才发 ROUND 和 START：先让客户端知道本局编号，再允许创建游戏。
         synchronized void ready(Peer peer) {
             if (finished || started) return;
             ready[peer == players[0] ? 0 : 1] = true;
             broadcastReady();
             if (ready[0] && ready[1]) {
+            // 服务端在这里决定开局；只有一个 true 时仅广播准备状态，两人都 true 才发送 ROUND 和 START。
                 started = true;
                 for(Peer player:players) player.send("ROUND\t"+roundId,false);
                 players[0].send("START\t1", false);
@@ -205,6 +220,7 @@ public final class BattleServer implements AutoCloseable {
             for (Peer player : players) player.send(message, false);
         }
 
+        // 检查已开局、分数不倒退和死亡状态不非法逆转，再广播并尝试结算。
         synchronized void update(Peer peer, int score, boolean isDead) throws IOException {
             if (finished) return;
             if (!started) throw new IOException("Players are not ready");
@@ -219,14 +235,19 @@ public final class BattleServer implements AutoCloseable {
             broadcastState();
             settle();
         }
+        // 只有双方最终死亡且没有等待复活，才比较分数并广播同一结果。
+        // winner=0 为平局，1/2 为对应玩家；terminal 帧由写线程发送后关闭连接。
         private void settle() {
             if (!finished && dead[0] && dead[1] && !pending[0] && !pending[1]) {
                 finished = true;
                 int winner = scores[0] == scores[1] ? 0 : scores[0] > scores[1] ? 1 : 2;
+                // 得分相等 winner=0，否则为分数较高者的编号；同一条 RESULT 发给双方，避免各自结算产生不同结果。
                 String result = "RESULT\t" + scores[0] + "\t" + scores[1] + "\t" + winner;
                 for (Peer player : players) player.send(result, true);
             }
         }
+        // 首次死亡先冻结本方分数并标记 pending，不立即标为最终死亡。
+        // 180 秒未完成则 expire，避免对手无限等待。
         synchronized void hold(Peer peer,int score) throws IOException {
             if(finished) return;
             int index=peer==players[0]?0:1;
@@ -235,18 +256,22 @@ public final class BattleServer implements AutoCloseable {
             scores[index]=score; pending[index]=true;
             broadcastState();
             deadlines.schedule(() -> expire(index),180,TimeUnit.SECONDS);
+            // 180 秒只限制复活等待；超时转为最终死亡，对手无需无限等待，但不会暂停对手的本地游戏。
         }
         private synchronized void expire(int index) {
             if(finished || !pending[index]) return;
             pending[index]=false; dead[index]=true;
             players[index].send("EXPIRED",false); broadcastState(); settle();
         }
+        // 放弃把 pending 转成最终死亡，再检查是否满足双方结算条件。
         synchronized void giveUp(Peer peer) {
             if(finished) return;
             int index=peer==players[0]?0:1;
             if(!pending[index]) return;
             pending[index]=false; dead[index]=true; broadcastState(); settle();
         }
+        // 复活须处于 pending 且本局未复活；消费绑定本人、本局的已完成广告凭证。
+        // 同一成功 token 再来只重发确认，避免一次响应丢失导致重复消耗。
         synchronized void revive(Peer peer,String token) {
             if(finished) return;
             int index=peer==players[0]?0:1;
@@ -254,11 +279,13 @@ public final class BattleServer implements AutoCloseable {
             if(!pending[index] || revived[index] || rewards==null) { peer.send("REVIVE_DENIED",false); return; }
             try {
                 if(!rewards.consumeRevive(peer.playerId,roundId,token)) { peer.send("REVIVE_DENIED",false); return; }
+                // 仅等待状态还不够：必须验证当前玩家、本场 roundId 和已完成且未消费的复活 token。
             } catch(RuntimeException failure) { peer.send("REVIVE_DENIED",false); return; }
             revived[index]=true; reviveToken[index]=token; pending[index]=false; dead[index]=false;
             peer.send("REVIVED",false); broadcastState();
         }
 
+        // STATE 发送双方分数/最终死亡；PENDING 另发双方复活等待状态，界面不能只看 dead。
         private void broadcastState() {
             String state = "STATE\t" + scores[0] + "\t" + scores[1] + "\t"
                     + (dead[0] ? 1 : 0) + "\t" + (dead[1] ? 1 : 0);
@@ -281,6 +308,9 @@ public final class BattleServer implements AutoCloseable {
         deadlines.shutdownNow();
     }
 
+    // 参数依次为 Socket端口、监听地址、HTTP端口、SQLite路径。
+    // HTTP 与 Socket 服务共享同一 ShopStore，联机复活才能查询并消费广告任务。
+    // 默认 data/shop.db 按进程工作目录解析；try-with-resources 在退出时关闭服务和数据库。
     public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : BattleProtocol.DEFAULT_PORT;
         String host = args.length > 1 ? args[1] : "0.0.0.0";
@@ -292,6 +322,8 @@ public final class BattleServer implements AutoCloseable {
              BattleServer server = new BattleServer(host, port,store)) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close));
             shop.start();
+            // HTTP 服务默认 8080，负责商城 JSON 和视频；下一句 serve 启动 Socket 接收循环，默认 8888 管对战。
+            // 两项服务共享 store，所以 HTTP 完成的复活广告可由 Socket 房间查询并消费。
             server.serve();
         }
     }

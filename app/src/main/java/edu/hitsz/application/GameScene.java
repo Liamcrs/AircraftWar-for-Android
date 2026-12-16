@@ -27,6 +27,7 @@ public abstract class GameScene extends BaseGame {
     private boolean revived;
     private volatile String gameOverHint = "请选择重新开始或返回菜单";
     private volatile boolean shopHold;
+    // 主线程提交操作，游戏线程 onTick 消费，避免并发修改敌机/子弹。
     private final ConcurrentLinkedQueue<ShopCommand> shopCommands=new ConcurrentLinkedQueue<>();
     private final Handler shopCallbacks=new Handler(android.os.Looper.getMainLooper());
     private static final class ShopCommand {
@@ -51,8 +52,11 @@ public abstract class GameScene extends BaseGame {
     public final void requestRevive() { reviveRequested.set(true); }
     public final void setGameOverHint(String hint) { gameOverHint = hint; }
     public final void setShopHold(boolean hold) { shopHold=hold; }
+    // 记录提交时局数，防止旧请求作用到新一局；请求集合防止同一效果重复执行。
+    // 执行结果经独立 shopCallbacks 回主线程，再由 PropBar 确认或取消预留。
     public final void usePurchasedProp(String request,String type,Consumer<Boolean> callback) {
         int requestedRound=roundState.round;
+        // 记录提交时局数；请求迟到时若已切换新局就拒绝，避免旧一局的道具影响新一局。
         shopCommands.add(new ShopCommand(() -> {
             boolean used=requestedRound==round && !world.isGameOver()
                     && (appliedShopRequests.contains(request) || world.usePurchasedProp(type));
@@ -65,9 +69,11 @@ public abstract class GameScene extends BaseGame {
         while((command=shopCommands.poll())!=null) command.cancel.run();
     }
 
+    // 先执行商城命令和复活请求，再推进世界；shopHold 只暂停世界推进，不阻止命令处理。
     @Override protected void onTick(TouchState input, Viewport viewport) {
         ShopCommand command;
         while((command=shopCommands.poll())!=null) command.apply.run();
+        // 此处在游戏线程消费队列；HTTP 回调若直接修改敌机列表，可能与碰撞遍历同时发生，因此不能直接调用效果。
         if(reviveRequested.getAndSet(false) && !revived && world.revive()) revived=true;
         if (restartRequested.getAndSet(false) && world.isGameOver()) {
             world = new GameWorld(difficulty);
@@ -79,6 +85,8 @@ public abstract class GameScene extends BaseGame {
         snapshot = new Snapshot(world.hero.getLocationX(), world.hero.getLocationY(), world.hero.getHp(),
                 world.score(), world.ticks(), world.enemies().size(), world.heroBullets().size(), world.isGameOver());
         List<GameEvent> events = world.drainEvents();
+        // 分数/死亡等变化时生成不可变快照，经 Handler 通知 Activity。
+        // 联机 Activity 据此上报服务器；单人 Activity 据此处理复活或结算。
         RoundUpdate previous = roundState;
         boolean boss = world.isBossActive(), over = world.isGameOver();
         if (round != previous.round || world.score() != previous.score
@@ -86,6 +94,7 @@ public abstract class GameScene extends BaseGame {
             RoundUpdate update = new RoundUpdate(round, world.score(), boss, over, events);
             roundState = update;
             resultHandler.obtainMessage(MSG_ROUND_UPDATE, update).sendToTarget();
+            // 分数从 100 变 130 时，快照携带 130 交给主线程；联机页 acceptRound 再将该值交给 BattleClient。
         }
     }
 

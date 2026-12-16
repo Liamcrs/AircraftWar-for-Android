@@ -16,6 +16,7 @@ public final class ShopChecks {
     private static String id() { return UUID.randomUUID().toString(); }
     private static int quantity(Map<String,Object> account,String item) { return ((Number)((Map<?,?>)account.get("inventory")).get(item)).intValue(); }
     public static void main(String[] args) throws Exception {
+    // 这里用临时数据库和真实 HTTP 检查首次赠送、账户隔离、重复请求、回滚及持久化；观察输入与断言即可理解规则。
         Path path=Files.createTempDirectory("aircraft-shop-check-").resolve("shop.db");
         String a=id(),b=id(),purchase=id();
         try(ShopStore store=new ShopStore(path)) {

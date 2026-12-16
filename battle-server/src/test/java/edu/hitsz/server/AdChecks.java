@@ -38,6 +38,7 @@ public final class AdChecks {
         store.completeAd(player,token); return token;
     }
     public static void main(String[] args) throws Exception {
+    // 这里检查任务去重、提前领奖拒绝、凭证绑定、一次消费和联机等待复活；时间通过测试数据调整，不需真的播放视频。
         Path path=Files.createTempDirectory("ad-check-").resolve("shop.db"); String player=id(),other=id(); String saved;
         try(ShopStore store=new ShopStore(path)) {
             String request=id(); Map<String,Object> task=store.startAd(player,request,"coins","","ad-1.mp4",1000);

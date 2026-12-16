@@ -13,6 +13,7 @@ public final class HeroAircraft extends AbstractAircraft {
         setShootStrategy(new StraightShoot());
     }
     public void increaseHp(int amount) { if (!notValid()) hp=Math.min(hp+amount,maxHp); }
+    // 恢复有效标记和满血，清除武器剩余时间并切回普通射击；场景另处理位置与保护期。
     public void revive() { isValid=true; hp=maxHp; weaponRemaining=0; setShootStrategy(new StraightShoot()); }
     @Override public void forward() { /* Touch-controlled. */ }
     public void activateWeapon(ShootStrategy strategy) { setShootStrategy(strategy); weaponRemaining=10000; }
