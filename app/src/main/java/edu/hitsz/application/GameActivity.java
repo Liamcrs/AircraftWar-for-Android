@@ -28,6 +28,7 @@ public final class GameActivity extends Activity {
     public static final String EXTRA_SOUND_ENABLED = "sound_enabled";
     private GameScene game;
     private PropBar propBar;
+    // 依次表示机会已给出、等待选择、等待游戏线程恢复。
     private boolean reviveUsed,pendingRevival,awaitingRevive;
     private ReviveOffer reviveOffer;
     private String reviveRound=UUID.randomUUID().toString();
@@ -39,9 +40,13 @@ public final class GameActivity extends Activity {
     private Integer finalScore;
     private AlertDialog resultDialog;
     private EditText nameInput;
+    /** 本局成绩的唯一 ID，用于保存时去重；pendingName 保存用户尚未提交的姓名。 */
     private String recordId, pendingName = "";
+    /** 本局结束时间，用于排行榜同分排序。 */
     private long finishedAt;
+    /** 保存中、结果恢复、已保存、正在打开排行榜等状态标记。 */
     private boolean saving, restoredResult, scoreSaved, openingRanks;
+    /** 排行榜数据仓库，负责把成绩异步写入存储。 */
     private RankRepository ranks;
     private final Handler resultHandler = new Handler(Looper.getMainLooper(), message -> {
         if (message.what != GameScene.MSG_ROUND_UPDATE) return false;
@@ -52,6 +57,7 @@ public final class GameActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // 创建排行榜仓库，结算保存和排行榜页面共用同一套异步存储逻辑
         ranks = new RankRepository(this);
         if(state!=null) {
             reviveUsed=state.getBoolean("revive_used",false);
@@ -92,7 +98,10 @@ public final class GameActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    // 先学首次死亡→ReviveOffer→requestRevive，再看第二次死亡直接进入原有结算。
+    // 单人广告完成后本地请求恢复；联机还需要 Socket 服务端验证 token 后授权。
     private void acceptUpdate(GameScene.RoundUpdate update, boolean playEvents) {
+        // 忽略恢复前排队的死亡快照，直到游戏线程上报存活状态，防止再次触发死亡流程。
         if(awaitingRevive) {
             if(update.gameOver) return;
             awaitingRevive=false;
@@ -106,14 +115,17 @@ public final class GameActivity extends Activity {
                 finishedAt = System.currentTimeMillis();
             }
             finalScore = update.score;
+            // 给出选择时就消耗本局机会；放弃/中途退出也不会再次弹出，等待期间暂缓结算弹窗。
             if(!reviveUsed && !restoredResult) {
                 reviveUsed=true; pendingRevival=true;
+                // 首次弹出就用掉本局机会，放弃也不会再次提供；pendingRevival 使结算弹窗等待本次选择结束。
                 reviveOffer=new ReviveOffer(this,reviveRound,token -> {
                     if(isFinishing() || isDestroyed()) return;
                     pendingRevival=false; reviveOffer=null;
                     if(token!=null) {
                         finalScore=null; recordId=null; awaitingRevive=true;
                         game.requestRevive(); audio.startRound();
+                        // 单人收到广告确认后本地恢复；联机须再发 REVIVE token 并等待服务端授权，因为服务器也保存死亡状态。
                         if(resumed) game.resumeGame();
                     } else showResultIfReady();
                 });
@@ -123,6 +135,7 @@ public final class GameActivity extends Activity {
         }
     }
 
+    /** 游戏结束后显示结算弹窗：输入姓名、保存成绩、重新开始或返回菜单。 */
     private void showResultIfReady() {
         if (!resumed || pendingRevival || awaitingRevive || finalScore == null || resultDialog != null || isFinishing() || isDestroyed()) return;
         nameInput = new EditText(this);
@@ -154,14 +167,22 @@ public final class GameActivity extends Activity {
         resultDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> saveResult());
     }
 
+    /** 校验姓名并把本局成绩异步保存到排行榜。 */
     private void saveResult() {
         if (saving) return;
+
+        // 姓名不能为空
         String name = nameInput.getText().toString().trim();
         if (name.isEmpty()) { nameInput.setError(getString(R.string.rank_name_required)); return; }
+
+        // 保存期间禁用按钮，防止用户连续点击产生重复记录
         saving = true;
         setResultButtonsEnabled(false);
+
+        // 使用本局唯一 ID 构造记录，DAO 层会按 ID 去重
         RankRecord record = new RankRecord(recordId, name, finalScore, finishedAt);
         ranks.save(record, () -> {
+            // 保存成功：标记已保存，并跳转排行榜
             if (isFinishing() || isDestroyed()) return;
             scoreSaved = true;
             openRanksIfReady();
@@ -173,6 +194,7 @@ public final class GameActivity extends Activity {
         });
     }
 
+    /** 成绩保存完成后跳转到排行榜页面。 */
     private void openRanksIfReady() {
         if (!resumed || !scoreSaved || openingRanks || isFinishing() || isDestroyed()) return;
         openingRanks = true;
@@ -190,6 +212,7 @@ public final class GameActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("revive_used",reviveUsed);
         state.putString("revive_round",reviveRound);
+        // 保存成绩相关状态，Activity 重建后仍能继续保存同一局成绩
         if (finalScore != null) {
             state.putInt("final_score", finalScore);
             state.putString("record_id", recordId);

@@ -180,6 +180,7 @@ public final class GameWorld {
             prop.vanish();
         }
     }
+    // 拾取掉落道具与使用购买道具都走这里；炸弹击杀沿用得分处理。
     private void applyProp(AbstractProp prop) {
         if(prop instanceof BombProp) {
             List<AbstractEnemy> alive=new ArrayList<>();
@@ -189,19 +190,24 @@ public final class GameWorld {
             events.add(GameEvent.BOMB_EXPLOSION);
         } else { prop.effect(hero,enemyBullets,enemies); events.add(GameEvent.GET_SUPPLY); }
     }
+    // 仅游戏线程调用；用已有 PropFactory 创建道具，再沿用 effect，不另写一套商城效果。
     public boolean usePurchasedProp(String type) {
         if(gameOver || hero.notValid()) return false;
         AbstractProp prop=PropFactory.createProp(type,hero.getLocationX(),hero.getLocationY());
         if(prop==null) return false;
         applyProp(prop);
+        // 购买创建的道具也调用原有 effect；血包、射击策略、炸弹与冰冻规则由已有道具类实现，无需另写商城版。
         return true;
     }
+    // 恢复英雄并清除复活点威胁，保留得分与进度，不重建 GameWorld。
+    // 保护期换算为 tick 数，在碰撞处理中生效；是否允许本局再次复活由场景/页面和联机房间限制。
     public boolean revive() {
         if(!gameOver) return false;
         hero.revive(); hero.setLocation(GameConfig.WINDOW_WIDTH/2,GameConfig.WINDOW_HEIGHT-hero.getHeight());
         enemyBullets.clear();
         for(AbstractEnemy enemy:enemies) if(enemy.crash(hero)) enemy.vanish();
         gameOver=false; reviveGrace=2000/GameConfig.TICK_MS; dragging=false;
+        // 未重置 score 或创建新世界，因此继续原得分/进度；保护时间按 tick 递减，用于暂时跳过碰撞伤害。
         return true;
     }
 }

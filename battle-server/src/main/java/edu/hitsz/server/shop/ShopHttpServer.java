@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /** Course-sized HTTP/JSON API; balances, prices and stock decisions stay on the server. */
+// 解析路径/JSON→调用 ShopStore→JSON 响应，不在此直接写交易 SQL。
 public final class ShopHttpServer implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
@@ -23,6 +24,8 @@ public final class ShopHttpServer implements AutoCloseable {
     }
     public void start() { server.start(); System.out.println("Shop HTTP listening on "+server.getAddress()); }
     public int port() { return server.getAddress().getPort(); }
+    // GET 查询商品/账户；POST 修改购买、使用和广告任务；视频 GET/HEAD 走独立响应分支。
+    // HTTP 工作线程可并发，真正的数据库操作由 ShopStore.transaction 同步保护。
     private void handle(HttpExchange exchange) throws IOException {
         try {
             String path=exchange.getRequestURI().getPath(),method=exchange.getRequestMethod();
@@ -56,6 +59,8 @@ public final class ShopHttpServer implements AutoCloseable {
         catch(RuntimeException failure) { reply(exchange,500,Map.of("error","商城服务异常")); }
         finally { exchange.close(); }
     }
+    // 先检查目录白名单，再读取资源；Range 允许播放器按字节请求。
+    // 普通请求返回 200，合法部分请求返回 206，非法范围返回 416；HEAD 只返回响应头。
     private void video(HttpExchange ex,String filename) throws IOException {
         ads.find(filename);
         // MP4 seeking/VideoView preparation needs Content-Length and byte range support.

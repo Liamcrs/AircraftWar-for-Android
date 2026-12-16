@@ -15,6 +15,9 @@ import edu.hitsz.shop.*;
 import java.util.List;
 
 /** Online controller is separate from single-player results and local leaderboard storage. */
+// 本类连接网络客户端与本地游戏，不计算服务端胜负。
+// 第一遍：connect→onMatched→onStart→acceptRound→onState→onResult。
+// 第二遍再读复活：HOLD→广告 token→REVIVE→onRevived；双方游戏世界各自运行。
 public final class OnlineBattleActivity extends Activity implements BattleClient.Listener {
     private BattleClient client;
     private GameScene game;
@@ -30,6 +33,8 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
     private boolean readySent;
     private PropBar propBar;
     private String roundId;
+    // reviveUsed：机会已给出；pendingRevival：等待选择/授权；awaitingRevive：等待游戏线程恢复。
+    // 其余 Pending 字段用于按玩家 1/2 映射显示双方正在选择复活的状态。
     private boolean reviveUsed,pendingRevival,awaitingRevive,rivalPending,firstPending,secondPending;
     private ReviveOffer reviveOffer;
     private BattleClient.State state = new BattleClient.State(0, 0, false, false);
@@ -60,11 +65,14 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         ((EditText) findViewById(R.id.battle_port)).setText(String.valueOf(prefs.getInt("port", 8888)));
         ((EditText) findViewById(R.id.battle_shop_port)).setText(String.valueOf(ShopSettings.port(this)));
         ((Spinner) findViewById(R.id.battle_difficulty)).setSelection(prefs.getInt("difficulty", 0));
+        // onCreate 从本地设置回填地址、端口和难度，方便再次连接；这些设置不是服务端对局状态。
         findViewById(R.id.battle_connect).setOnClickListener(view -> connect());
         findViewById(R.id.battle_exit).setOnClickListener(view -> requestExit());
+        // 连接按钮调用 connect 做校验并建立连接，退出按钮调用 requestExit；初始化页面不会自动加入匹配。
         if (saved != null) status.setText(R.string.battle_recreated);
     }
 
+    // 读取两个端口：Socket 用于对战，HTTP 用于商城和广告；两条链路共用同一玩家 UUID。
     private void connect() {
         if (client != null) return;
         EditText hostInput = findViewById(R.id.battle_host), portInput = findViewById(R.id.battle_port);
@@ -91,12 +99,15 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         status.setText(R.string.battle_connecting);
         ended = false;
         client = new BattleClient(command -> main.post(command), this);
+        // this 是实现 Listener 的当前页面；传入 main.post 后，网络通知经主线程执行，不在接收线程直接改界面。
         client.identify(ShopSettings.player(this));
+        // 这里是长期设备 UUID，与服务端本场分配的玩家 1/2 不同；同一个 UUID 关联商城账户和复活任务。
         client.connect(host, port, difficulty.name());
     }
 
     @Override public void onWaiting() { if (!ended) status.setText(R.string.battle_waiting); }
 
+    // MATCH 只表示配对成功；先显示可复用商城，双方 READY 后才开局。
     @Override public void onMatched(int player) {
         if(ended || isFinishing()) return;
         this.player=player;
@@ -106,10 +117,12 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         shop=new ShopPanel(this); preparation.addView(shop,new LinearLayout.LayoutParams(-1,0,1));
         ready=new Button(this); ready.setText("准备好了"); preparation.addView(ready);
         shop.onAvailabilityChanged(() -> ready.setEnabled(!readySent && !shop.isBusy()));
+        // 购买或广告进行中，shop.isBusy() 为 true，准备按钮被禁用，避免操作尚未完成就开始对局。
         ready.setOnClickListener(view -> {
             if(readySent || shop.isBusy()) return;
             readySent=true; shop.setPurchasingEnabled(false); ready.setEnabled(false);
             ready.setText("已准备，等待对方"); client.ready();
+            // 这里只提交本方 READY 并锁定购买，不能直接创建游戏；必须等服务端确认双方准备并发送 START。
         });
     }
     @Override public void onReady(boolean first,boolean second) {
@@ -118,12 +131,14 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
                 +"　对方："+((player==1?second:first)?"已准备":"未准备"));
     }
 
+    // 只在服务端 START 到达后创建对应难度的本地场景，并加入共用的局内道具栏。
     @Override public void onStart(int player) {
         if (ended || isFinishing() || game != null) return;
         this.player = player;
         audio = new GameAudioManager(this, new GameSettings(this).isSoundEnabled());
         audio.setForeground(resumed);
         switch (difficulty) {
+        // 下面选择自己的 EasyGame/NormalGame/HardGame；双方各自计算敌机、子弹和碰撞，网络只共享比分等对局状态。
             case NORMAL: game = new NormalGame(this, updates); break;
             case HARD: game = new HardGame(this, updates); break;
             default: game = new EasyGame(this, updates);
@@ -144,13 +159,17 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         if (resumed) game.resumeGame();
     }
 
+    // 游戏线程经 Handler 传来 RoundUpdate，再交 BattleClient 发送。
+    // 基础分支在末尾 client.update；首次死亡被复活拓展拦截为 HOLD，避免过早结算。
     private void acceptRound(GameScene.RoundUpdate update, boolean playEvents) {
         if (ended || client == null || game == null) return;
+        // 游戏线程还可能有复活前的死亡快照排队；见到首个存活更新后才恢复正常处理。
         if(awaitingRevive) { if(update.gameOver) return; awaitingRevive=false; }
         audio.updateRound(update.boss, update.gameOver, playEvents ? update.events : List.of());
         if(update.gameOver && !reviveUsed && roundId!=null) {
             reviveUsed=true; pendingRevival=true;
             client.hold(update.score);
+            // 首次死亡还可能复活，先通知服务器挂起最终死亡判定；否则双方同时死亡时可能提前收到 RESULT。
             reviveOffer=new ReviveOffer(this,roundId,token -> {
                 reviveOffer=null;
                 if(ended || isFinishing() || isDestroyed()) return;
@@ -159,8 +178,10 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
             });
             if(resumed) reviveOffer.show();
         }
+        // 选择/观看期间不发普通 UPDATE，服务端继续保留 pending 状态，对手仍可继续游戏。
         if(pendingRevival) { if(propBar!=null) propBar.stateChanged(); return; }
         client.update(update.score, update.gameOver);
+        // 这是本地 RoundUpdate 到网络的出口；BattleClient 合并最新状态后发送 UPDATE，服务端再向双方广播 STATE。
         if(propBar!=null) propBar.stateChanged();
     }
     @Override public void onRound(String round) { roundId=round; }
@@ -169,11 +190,13 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         rivalPending=player==1?second:first;
         if(!ended && game!=null) renderState();
     }
+    // 广告完成不等于已复活；收到 REVIVED 后才请求游戏线程恢复。
     @Override public void onRevived(boolean allowed) {
         if(ended || !pendingRevival) return;
         pendingRevival=false;
         if(allowed) {
             awaitingRevive=true; game.requestRevive(); audio.startRound();
+            // 执行到这里说明服务器已回 REVIVED；requestRevive 只提交标记，实际恢复由游戏线程下一次 onTick 完成。
             if(resumed) game.resumeGame();
             status.setText("复活成功，继续对战");
         } else { client.giveUp(); status.setText("复活资格无效，本局结束等待对手"); }
@@ -190,9 +213,11 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         renderState();
     }
 
+    // STATE 固定按玩家 1、2 排列；当前设备可能是玩家 2，显示我方/对方时必须转换。
     private void renderState() {
         int mine = player == 1 ? state.firstScore : state.secondScore;
         int rival = player == 1 ? state.secondScore : state.firstScore;
+        // 服务器固定按玩家 1/2 排列；本机若是玩家 2，自己的分数是 secondScore，对手是 firstScore。
         boolean mineDead = player == 1 ? state.firstDead : state.secondDead;
         boolean rivalDead = player == 1 ? state.secondDead : state.firstDead;
         scores.setText(getString(R.string.battle_scoreboard, mine,
@@ -203,6 +228,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         else status.setText(mineDead ? R.string.battle_wait_result : R.string.battle_playing);
     }
 
+    // 胜负来自服务端 RESULT；本地只根据自己的玩家编号显示胜、负或平局。
     @Override public void onResult(BattleClient.State state, int winner) {
         if (ended) return;
         this.state = state;
@@ -214,6 +240,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         showTerminalIfReady();
     }
 
+    // 断线与正常结算分开处理，不把对手退出伪装成比分获胜。
     @Override public void onDisconnected(boolean peerLeft) {
         if (ended) return;
         boolean hadGame = game != null;
@@ -268,6 +295,7 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
         showTerminalIfReady();
     }
 
+    // 后台暂停游戏/视频；此处不关闭 Socket，网络心跳仍可继续。
     @Override protected void onPause() {
         resumed = false;
         if(shop!=null) shop.foreground(false);
@@ -277,10 +305,12 @@ public final class OnlineBattleActivity extends Activity implements BattleClient
             game.pauseGame();
             updates.removeCallbacksAndMessages(null);
             acceptRound(game.roundState(), false);
+            // 暂停并等待游戏线程结束后读取最终快照，补交最新分数/死亡状态；false 表示不重播这一批瞬时音效。
         }
         super.onPause();
     }
 
+    // 最终销毁才释放连接、道具栏、广告、游戏与音频，防止后台线程或回调持有旧页面。
     @Override protected void onDestroy() {
         if(reviveOffer!=null) reviveOffer.close();
         if(shop!=null) shop.dispose();

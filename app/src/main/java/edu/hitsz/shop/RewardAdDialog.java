@@ -9,6 +9,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /** Demo reward video, no seeking. Only actual playback completion can claim its HTTP task. */
+// startTask→loadVideo→播放器完成回调→claim→finish。
+// coins 用于点券，revive 用于复活；服务端发奖励，本类负责正常播放流程与界面。
 public final class RewardAdDialog extends Dialog {
     private final Activity owner;
     private final ShopApi api;
@@ -22,11 +24,14 @@ public final class RewardAdDialog extends Dialog {
     private String token;
     private boolean finished,completed,prepared,foreground=true;
     private int duration;
+    // 倒计时取媒体总时长减实际播放位置，每 200ms 刷新；缓冲/暂停时不会凭墙钟扣秒。
+    // 毫秒加 999 再除 1000 为向上取整；显示 0 并不是领取奖励的触发条件。
     private final Runnable clock=new Runnable() {
         public void run() {
             if(finished || completed) return;
             if(prepared) {
                 int remaining=Math.max(0,duration-video.getCurrentPosition());
+                // 倒计时取实际播放位置，所以暂停/缓冲时不凭时间自动归零；即使显示 0，也必须等播放器完成回调再 claim。
                 status.setText("广告剩余 "+((remaining+999)/1000)+" 秒"+(video.isPlaying()?"":" · 暂停/缓冲中"));
             }
             main.postDelayed(this,200);
@@ -53,6 +58,7 @@ public final class RewardAdDialog extends Dialog {
             if(foreground) video.start();
             main.removeCallbacks(clock); main.post(clock);
         });
+        // 只有实际播放完成回调走 claim；提前退出只返回 null，无法在正常客户端流程中领奖。
         video.setOnCompletionListener(player -> { if(!finished) { completed=true; claim(); } });
         video.setOnErrorListener((player,what,extra) -> {
             if(finished) return true;
@@ -62,11 +68,13 @@ public final class RewardAdDialog extends Dialog {
         });
         startTask();
     }
+    // 先创建任务拿到 token 和服务端选定的视频；创建失败重试仍沿用本弹窗的 request。
     private void startTask() {
         api.startAd(request,kind,round,(data,error) -> {
             if(finished) return;
             if(error!=null) { failure(error.getMessage(),this::startTask); return; }
             token=data.optString("token");
+            // request 标识这次创建请求，token 标识服务端已创建的观看任务，claimed 在数据库中记录是否领取。
             String filename=data.optString("video");
             video.setTag(filename); duration=data.optInt("durationMs"); loadVideo();
         });
@@ -79,6 +87,7 @@ public final class RewardAdDialog extends Dialog {
                 .appendPath("api").appendPath("shop").appendPath("video").appendPath(String.valueOf(video.getTag())).build();
         video.setVideoURI(uri);
     }
+    // 服务端确认任务完成后才返回 token；领取失败可以重试同一 token，不重复发奖励。
     private void claim() {
         if(finished) return;
         status.setText("观看完成，正在确认"+(kind.equals("coins")?"200点券奖励…":"复活资格…"));
@@ -92,11 +101,13 @@ public final class RewardAdDialog extends Dialog {
     private void failure(String message,Runnable action) {
         status.setText(message); retry.setVisibility(View.VISIBLE); retry.setText("重试"); retry.setOnClickListener(view -> { retry.setVisibility(View.GONE); action.run(); });
     }
+    // Activity 将前后台状态转交给播放器；后台暂停，回到前台再继续。
     public void foreground(boolean active) {
         foreground=active;
         if(video==null || finished || completed) return;
         if(active && prepared) video.start(); else if(prepared) video.pause();
     }
+    // finished 保证结果只通知一次；清理计时回调和播放器，防止对已关闭弹窗继续操作。
     private void finish(String grant) {
         if(finished) return;
         finished=true; main.removeCallbacksAndMessages(null);

@@ -44,6 +44,7 @@ public final class BattleServerChecks {
     }
 
     public static void main(String[] args) throws Exception {
+    // 这里用真实 Socket 模拟玩家，检查按难度匹配、双方准备、比分广播、最终结果和断线处理；断言失败会抛出异常。
         try (BattleServer server = new BattleServer("127.0.0.1", 0)) {
             Thread thread = new Thread(() -> {
                 try { server.serve(); } catch (IOException failure) { throw new RuntimeException(failure); }

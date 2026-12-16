@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 
 /** Native HTTP requests off the UI thread, with JSON results posted to the main thread. */
+// 先跟 account 查询，再跟 purchase/use，最后跟广告接口。
+// Android 使用 HttpURLConnection 和 org.json；服务端对应 ShopHttpServer 与 Gson。
 public final class ShopApi {
     private static final ExecutorService IO=Executors.newFixedThreadPool(3);
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -32,6 +34,7 @@ public final class ShopApi {
         try { request("POST","ad/complete",new JSONObject().put("player",player).put("token",token),callback); }
         catch(JSONException error) { throw new IllegalArgumentException(error); }
     }
+    // player 标识账户，requestId 标识一次操作，item 是道具 ID；价格由服务端查询。
     private void mutation(String path,String item,String request,String action,Callback callback) {
         try {
             JSONObject body=new JSONObject().put("player",player).put("requestId",request).put("item",item);
@@ -39,6 +42,8 @@ public final class ShopApi {
             request("POST",path,body,callback);
         } catch(JSONException error) { throw new IllegalArgumentException(error); }
     }
+    // IO 线程池负责连接、读写、JSON 解析；最后 main.post 把结果回调交给主线程。
+    // 超时/服务端错误允许重试；调用方须沿用原请求编号，因为请求可能已经执行成功。
     private void request(String method,String path,JSONObject body,Callback callback) {
         IO.execute(() -> {
             HttpURLConnection connection=null;
@@ -46,6 +51,7 @@ public final class ShopApi {
             Error error=null;
             try {
                 URL url=new URL("http",host,port,"/api/shop/"+path);
+                // 商城是查询/修改后返回结果，使用 HTTP 请求响应；比分需要服务器随时推送，使用 Socket 长连接。
                 connection=(HttpURLConnection) url.openConnection();
                 connection.setConnectTimeout(5000); connection.setReadTimeout(5000);
                 connection.setRequestMethod(method);
@@ -72,6 +78,7 @@ public final class ShopApi {
             } catch(IOException | JSONException failure) { error=new Error("商城连接失败，请检查地址、端口和服务端后重试",true); }
             finally { if(connection!=null) connection.disconnect(); }
             JSONObject result=data; Error failure=error;
+            // 此回调已在主线程，页面可更新 TextView；游戏世界的修改仍应交给游戏线程。
             main.post(() -> callback.done(result,failure));
         });
     }

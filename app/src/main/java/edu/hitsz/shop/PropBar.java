@@ -10,6 +10,8 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 /** Shared inventory controls. Failed or stale use reservations are refunded exactly once. */
+// 先 use→reserve→GameScene 命令队列→settle，再看 recover/close。
+// 购买增加背包；使用才触发效果。单人、双人复用本类，各使用本人服务端库存。
 public final class PropBar extends HorizontalScrollView {
     private final Activity activity;
     private final GameScene scene;
@@ -58,12 +60,16 @@ public final class PropBar extends HorizontalScrollView {
             updateButtons();
         });
     }
+    // 先置 busy 防连点，并暂缓本地世界推进；持久化请求后向服务端预留库存。
     private void use(int index) {
         if(closed || busy || !playable.getAsBoolean() || scene.snapshot().gameOver) return;
         busy=true; scene.setShopHold(true); updateButtons();
+        // busy 防重复点击，shopHold 暂缓自己世界的 tick；接收比分和网络心跳仍继续，对手场景不受影响。
         current=new Pending(UUID.randomUUID().toString(),PropLabels.IDS[index],"cancel");
         persist(current); reserve(current);
     }
+    // HTTP 返回成功仍需检查页面可玩且当前局未结束；失效请求走 cancel 返还库存。
+    // 效果只交给 GameScene 执行，回调 used=true 才 commit，失败则 cancel。
     private void reserve(Pending pending) {
         api.use(pending.item,pending.request,"reserve",(data,error) -> {
             if(closed || !playable.getAsBoolean()) { settle(pending,"cancel"); release(); return; }
@@ -82,6 +88,7 @@ public final class PropBar extends HorizontalScrollView {
             queued=true;
             scene.usePurchasedProp(pending.request,pending.item,used -> {
                 queued=false; settle(pending,used?"commit":"cancel"); release();
+                // used 是游戏线程返回的效果执行结果；成功才确认消耗，失败则返还，购买入库与局内生效是两件事。
             });
         });
     }
@@ -93,6 +100,7 @@ public final class PropBar extends HorizontalScrollView {
     private void persist(Pending p) {
         ShopSettings.prefs(activity).edit().putString(key(p),p.item+":"+p.action).commit();
     }
+    // 先保存最终确认/取消意图，再发送；网络失败沿用同一请求重试，避免重复扣退。
     private void settle(Pending p,String action) {
         p.action=action; persist(p);
         api.use(p.item,p.request,action,(data,error) -> {
@@ -102,6 +110,8 @@ public final class PropBar extends HorizontalScrollView {
             } else if(!closed) main.postDelayed(() -> settle(p,action),5000);
         });
     }
+    // 恢复此服务器的待处理操作，继续确认或取消；这不是任意崩溃点下的分布式原子事务。
+    // 本地效果与远端库存不能用同一个 SQLite 事务包住，需理解课堂实现的恢复边界。
     private void recover() {
         String prefix="use_"+api.host+":"+api.port+"_";
         for(Map.Entry<String,?> entry:ShopSettings.prefs(activity).getAll().entrySet()) {
@@ -110,6 +120,7 @@ public final class PropBar extends HorizontalScrollView {
             if(parts.length==2) settle(new Pending(entry.getKey().substring(prefix.length()),parts[0],parts[1]),parts[1]);
         }
     }
+    // 离开场景先取消尚未执行的游戏命令；已经执行的效果仍按其结果进行确认。
     public void close() {
         closed=true;
         scene.cancelPendingShopUses();
